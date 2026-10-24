@@ -1,6 +1,6 @@
 //! Now-playing metadata (track, artist, album, art, position) from the OS
 //! media session, no API keys. Windows: System Media Transport Controls.
-//! macOS: pending (AppleScript or Web API per docs/research/01-audio-ingest.md).
+//! macOS: pending (AppleScript or Web API per docs/archive/research/01-audio-ingest.md).
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};

@@ -1,7 +1,7 @@
 //! Real-time music feature extraction for audioviz.
 //!
 //! Sample-clocked (per hop), frame-rate independent. v1 as planned in
-//! docs/research/03-audio-analysis.md: multi-resolution STFT, bands from a
+//! docs/archive/research/03-audio-analysis.md: multi-resolution STFT, bands from a
 //! gammatone filterbank (ADR-0006) with per-band auto-gain, MilkDrop-style bass/mid/treb, K-weighted loudness,
 //! spectral-flux onsets per band group, a predictive beat clock, chroma,
 //! stereo width and a long-window energy trend.

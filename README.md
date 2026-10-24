@@ -120,12 +120,12 @@ cargo test --workspace
 - [`docs/decisions/`](docs/decisions/): architecture decision records.
 - [`docs/ROADMAP.md`](docs/ROADMAP.md): what is open.
 - [`docs/INSPIRATION.md`](docs/INSPIRATION.md): the visualizers audioviz learned from, and what was taken.
-- `docs/phase*.md`: the working logs, phase by phase (history).
-- `docs/research/`: the research the project started from.
+- [`docs/phase6-ui.md`](docs/phase6-ui.md) and [`docs/phase8-audio.md`](docs/phase8-audio.md): the working logs (UI and visuals; the audio engine), entry by entry.
+- [`docs/archive/`](docs/archive/): the research the project started from.
 
 ## Credits
 
-Ideas from other visualizers (Uberviz by Felix Turner, vizz.fm, audible-visuals by Sonia Boller and others) are credited in [`docs/INSPIRATION.md`](docs/INSPIRATION.md); no code was taken from them.
+Ideas from other visualizers are credited in [`docs/INSPIRATION.md`](docs/INSPIRATION.md), with what was read and what was taken: [Uberviz](https://uberviz.io) by [Felix Turner](https://airtight.cc), [vizz.fm](https://vizz.fm) by [Mathew Preziotte](https://vizz.fm/about/), [audible-visuals](https://github.com/soniaboller/audible-visuals) by [Sonia Boller](https://github.com/soniaboller), and others. No code was copied from them.
 
 The fonts are [Inter](https://rsms.me/inter/) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/), bundled under the SIL Open Font License (`assets/fonts/`).
 

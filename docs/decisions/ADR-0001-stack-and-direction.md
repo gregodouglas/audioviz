@@ -1,7 +1,7 @@
 # ADR-0001 — Stack, ingest path and first scene
 
 - **Status:** Accepted 2026-10-16 (all items confirmed by Greg).
-- **Context:** Phase 0 research (`docs/research/00-synthesis.md`) is complete. The project needs a rendering stack, an audio ingest path and a first scene to start a spike. Targets: Windows 11 + RTX 2070 Super first, then macOS on a MacBook Pro M4 Max.
+- **Context:** Phase 0 research (`docs/archive/research/00-synthesis.md`) is complete. The project needs a rendering stack, an audio ingest path and a first scene to start a spike. Targets: Windows 11 + RTX 2070 Super first, then macOS on a MacBook Pro M4 Max.
 
 ## Decisions
 
@@ -31,7 +31,7 @@ MIT. "audioviz" remains the working title.
 
 ### 5. Audio ingest and analysis — accepted as proposed
 
-Windows per-process WASAPI loopback on `Spotify.exe` via the `wasapi` crate, falling back to endpoint loopback. Metadata and album art via Windows SMTC. Both behind `AudioSource` / `MetadataSource` traits. Classical DSP v1 per `docs/research/03-audio-analysis.md`; beat trackers and ML deferred to v2. User-calibrated audio delay from day one. librespot optional, later, personal use only.
+Windows per-process WASAPI loopback on `Spotify.exe` via the `wasapi` crate, falling back to endpoint loopback. Metadata and album art via Windows SMTC. Both behind `AudioSource` / `MetadataSource` traits. Classical DSP v1 per `docs/archive/research/03-audio-analysis.md`; beat trackers and ML deferred to v2. User-calibrated audio delay from day one. librespot optional, later, personal use only.
 
 ### 6. Portability principles — accepted (implied by the macOS target)
 

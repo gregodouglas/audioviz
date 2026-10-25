@@ -4,8 +4,7 @@
 // apart over the bar, closing on its first beat. Glass facets add up; solid ones cover each other, drawn far to
 // near. Edges glow in the palette.
 //
-// After the Crystal in Felix Turner's Uberviz (https://uberviz.io). No code
-// used; written new with Claude Code.
+// Inspired by the Crystal in Felix Turner's Uberviz (https://uberviz.io).
 //
 // Prepare items (state the compiled-in Crystal kept on the CPU):
 //   0            (smoothed energy, last beat pulse, beats counted, 1 once started)

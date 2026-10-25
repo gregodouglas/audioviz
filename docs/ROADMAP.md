@@ -41,7 +41,8 @@ Steps 0 to 5 each have a first version (0.4.30 to 0.4.52; log in `docs/phase8-au
 
 - **Bug eyed, Real** (0.4.72-0.4.76): depth of field in Macro, depth in the skin's colour, lower lashes that read as stitches, reflections at the edge of the cornea's dome. Macro costs about 4.8 ms at 2560x1440.
 - **Creatures:** a "ballet" director that lines strokes up on phrases, comb-jelly tentacle branches (tentilla), then other creatures on the creature library (eels, a fish shoal, birds).
-- **Candidates:** Tunnel of spectrum rings (partly covered by Audio tunnel), Strings (chroma chords as string art), Interference (sinusoid line fields in moiré). The queued ports and their sources are in `docs/INSPIRATION.md`.
+- **Candidates:** Tunnel of spectrum rings (partly covered by Audio tunnel), Strings (chroma chords as string art), Interference (sinusoid line fields in moiré).
+- **Queued from the 2026-10-18 research:** a waveform stack and Square (audible-visuals); a beat roll (Uberviz's autoMode: per beat, half the time nothing, otherwise one of wobble, strobe, colorify, halftone or audio-fade).
 - **Effects:**
   - New: glitch (block displacement and channel tears on onsets), posterize / hue cycle, CRT, echo (a delayed copy under the picture).
   - Halftone still lacks a dither.

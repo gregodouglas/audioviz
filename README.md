@@ -125,7 +125,7 @@ cargo test --workspace
 
 ## Credits
 
-Ideas from other visualizers are credited in [`docs/INSPIRATION.md`](docs/INSPIRATION.md), with what was read and what was taken: [Uberviz](https://uberviz.io) by [Felix Turner](https://airtight.cc), [vizz.fm](https://vizz.fm) by [Mathew Preziotte](https://vizz.fm/about/), [audible-visuals](https://github.com/soniaboller/audible-visuals) by [Sonia Boller](https://github.com/soniaboller), and others. No code was copied from them.
+audioviz is inspired by other visualizers, credited in [`docs/INSPIRATION.md`](docs/INSPIRATION.md): [Uberviz](https://uberviz.io) by [Felix Turner](https://airtight.cc), [vizz.fm](https://vizz.fm) by [Mathew Preziotte](https://vizz.fm/about/), [audible-visuals](https://github.com/soniaboller/audible-visuals) by [Sonia Boller](https://github.com/soniaboller), and others.
 
 The fonts are [Inter](https://rsms.me/inter/) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/), bundled under the SIL Open Font License (`assets/fonts/`).
 

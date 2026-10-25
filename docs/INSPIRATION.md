@@ -1,59 +1,43 @@
 # Inspiration and credits
 
-audioviz borrows ideas, never code, unless a licence says otherwise and the entry below says what was taken.
-
-**What "written new" means here.** No file, function or shader was copied from a source: the code in audioviz was generated for audioviz by Claude Code under Greg's direction, in WGSL and Rust. That is not the same as *never seeing* the source's code: for Uberviz and audible-visuals the AI read their code while researching how the effects work, as each source below says. See [`AI_DISCLOSURE.md`](../AI_DISCLOSURE.md). AI models also learn from public code, so a well-known technique can come out in a familiar shape; where we recognise a named algorithm (a distance function, a noise), its author and licence are credited below and in the code.
+audioviz is inspired by these visualizers and the people who made them. How the AI used them is in [`AI_DISCLOSURE.md`](../AI_DISCLOSURE.md).
 
 ## Sources
 
-- **[Uberviz](https://uberviz.io)** by [Felix Turner](https://airtight.cc) (Airtight Interactive): Lantern, Pareidolia, BBNG, Word Problems, Splice, Loop, Nero. **No published licence**; the only GitHub copy is a third-party mirror that grants nothing.
-  - *What was read:* on 2026-10-18 a research agent (Claude) read the JavaScript and GLSL that uberviz.io serves to every browser (Pareidolia, Word Problems, BBNG, Lantern, Splice, Loop) to learn how each effect works, and its report quoted short excerpts, among them Uberviz's Eclipse fragment shader. The audioviz pieces after Uberviz in the table below were then written from that report. Nothing was copied, but they were made knowing Uberviz's code, not only its look.
-  - Two of its passes (the dot-screen halftone and colorify) are stock three.js examples by alteredq under the MIT licence; ours are written new regardless.
-  - Credit line: *After the <name> in Felix Turner's Uberviz (https://uberviz.io). No code used; written new with Claude Code.*
-- **[vizz.fm](https://vizz.fm)** by [Mathew Preziotte](https://vizz.fm/about/), a browser visualizer: Mesh Grid, Particle Dance, Wavy Form, Dot Grid, Textured Sphere, Frequency Hallway, Audio Tunnel, Equalizer Rings, Bug Eyed, Light Fall; its gallery also names Polar Curves and Classic Spectrum. Pointed at by Greg (2026-10-21).
-  - *What was read:* its pages, for what each visual looks like, and Light Fall watched playing on Greg's screen (2026-10-23). No code was fetched; the session transcripts were checked for this on 2026-10-24.
-  - Credit line: *After vizz.fm's <name> by Mathew Preziotte (https://vizz.fm). No code used; written new with Claude Code.*
-- **[audible-visuals](https://github.com/soniaboller/audible-visuals)** ("Visualizer Experiments") by [Sonia Boller](https://github.com/soniaboller), **Apache License 2.0**.
-  - *What was read:* its JavaScript, for the algorithms (2026-10-18 and 2026-10-21). The licence allows reading and porting; nothing was ported. If code ever is, keep the licence text and a NOTICE stating the changes.
-  - Credit line: *After the <name> in Sonia Boller's audible-visuals (https://github.com/soniaboller/audible-visuals), Apache License 2.0.*
+| Source | By | Licence | What we read |
+|---|---|---|---|
+| [Uberviz](https://uberviz.io) (Lantern, Pareidolia, BBNG, Word Problems, Splice, Loop) | [Felix Turner](https://airtight.cc) | none published | its pages, and the JavaScript and GLSL the site serves |
+| [vizz.fm](https://vizz.fm) | [Mathew Preziotte](https://vizz.fm/about/) | none published | its pages, and its visuals playing |
+| [audible-visuals](https://github.com/soniaboller/audible-visuals) | [Sonia Boller](https://github.com/soniaboller) | Apache-2.0 | its JavaScript |
+| [2D distance functions](https://iquilezles.org/articles/distfunctions2d/) | [Inigo Quilez](https://iquilezles.org) | MIT | the article |
 
-## What is in audioviz
+Uberviz's halftone and colorify passes are three.js examples by alteredq (MIT).
 
-| In audioviz | After | Author | Licence | What was taken |
-|---|---|---|---|---|
-| Halftone modifier | the halftone pass in [Uberviz](https://uberviz.io) (alteredq's dot screen) | [Felix Turner](https://airtight.cc); alteredq | none / MIT | the idea: a rotated dot screen that drifts between the picture's colours and one ink. Written new: luma-weighted, sized marks, three mark shapes, palette ink. |
-| Crystal visual (a loaded visual since 2026-10-18, `assets/visuals/crystal/`) | the Crystal visualizer in [Uberviz](https://uberviz.io) (Lantern) | [Felix Turner](https://airtight.cc) | none | the idea: translucent additive tetrahedra tumbling as a cluster, loudness-scaled, one shard re-posed per beat, a flung-apart mode. Written new: palette facets, glowing edges, eased poses, bar-phase scatter. |
-| Scanlines modifier | the "Lines" pass in [Uberviz](https://uberviz.io) | [Felix Turner](https://airtight.cc) | none | the idea: a sine stripe over the frame. Written new: pitch, angle, cut and glow, crawling with the music. |
-| Wheel visual (a loaded visual since 2026-10-18, `assets/visuals/wheel/`) | the Wheel in [Uberviz](https://uberviz.io) (Lantern) | [Felix Turner](https://airtight.cc) | none | the idea: a disc of spectrum wedges, brightness by level squared, hue round the wheel, beat jumps and a walking band mapping. Written new: rays past the rim, soft edges, centre hole, palette span. |
-| Mirror modifier | the Mirror pass in [Uberviz](https://uberviz.io) | [Felix Turner](https://airtight.cc) | none | the idea: one side reflected across the middle, picked per beat. Written new: five sides, additive mode, beat flips. |
-| Glow modifier | the glow / bloom frame of [Uberviz](https://uberviz.io)'s Lantern | [Felix Turner](https://airtight.cc) | none | the idea: the bright parts blurred wide and added back. Written new: levelled soft-knee threshold, quarter-size separable Gaussian, music-swelled amount. |
-| Vignette modifier | the vignette of [Uberviz](https://uberviz.io)'s Lantern | [Felix Turner](https://airtight.cc) | none | the idea: darkened edges. Written new: rectangle-to-circle superellipse, bass opening. |
-| Colorify modifier | the colorify pass in [Uberviz](https://uberviz.io) (alteredq's three.js example) | [Felix Turner](https://airtight.cc); alteredq | none / MIT | the idea: luminance kept, colour replaced by one ink. Written new: saturated tint ink with a hue drift, or palette ink by levelled brightness. |
-| Loop visual (a loaded visual since 2026-10-18, `assets/visuals/loop/`) | the Loop visualizer in [Uberviz](https://uberviz.io) | [Felix Turner](https://airtight.cc) | none | the idea: concentric waveform rings, each lagging the previous, lightness by level. Written new: seamless closed rings, age or level palette, twist and spin, beat kick. |
-| Eclipse visual (a loaded visual, `assets/visuals/eclipse/`) | the Eclipse in [Uberviz](https://uberviz.io) (Lantern) | [Felix Turner](https://airtight.cc) | none | the idea: glow dots on a ring reading the spectrum, the disc masked black. Written new: mirrored bands, swelling and pushing dots, Lorentzian halos, a bass corona. |
-| Ripples visual (a loaded visual since 2026-10-18, `assets/visuals/ripples/`) | the Ripples in [Uberviz](https://uberviz.io) (BBNG, Lantern) | [Felix Turner](https://airtight.cc) | none | the idea: a noise-displaced plane printed with contour lines or dots, depth-darkened. Written new: vertex-built mesh in painter's order, beat-dropped rings, contours / dots / grid, palette by height. |
-| Spiral visual (a loaded visual since 2026-10-18, `assets/visuals/spiral/`) | the spiral family in [audible-visuals](https://github.com/soniaboller/audible-visuals) | [Sonia Boller](https://github.com/soniaboller) | Apache-2.0 | the idea: parametric spirals whose parameter drifts slowly, displaced by the waveform, drawn as a line. No code ported. Written new: Vogel spiral and Maurer rose, drift multiplied along the line, palette along it, beat kick. |
-| Polygon and Pulse visuals (loaded, `assets/visuals/polygon/`, `pulse/`; examples in `docs/building-visuals.md`) | sdRegularPolygon from Inigo Quilez's [2D distance functions](https://iquilezles.org/articles/distfunctions2d/) | [Inigo Quilez](https://iquilezles.org) | MIT | the polygon distance function, translated to WGSL with its credit in the code. The visuals themselves are ours. |
-| Harmonograph visual (loaded, `assets/visuals/harmonograph/`) | the Victorian harmonograph (pendulums drawing a damped figure) | | | the idea only; tuning the swings to the music's interval is ours |
-| Spectrum bars visual (`assets/visuals/bars/`, 2026-10-21) | the classic graphic equaliser and LED spectrum analyser (and [vizz.fm](https://vizz.fm)'s bars, which Greg pointed at) | | | the look only: bars with falling peak caps, LED segments, mirroring. Written new: measured against the loudest slice followed over seconds, a tilt for the highs. |
-| Radial bars visual (`assets/visuals/radial/`, 2026-10-21) | the circular spectrum of music-channel videos; [vizz.fm](https://vizz.fm)'s ring visuals | | | the look only: bars round a ring that swells with the bass. Written new: mirrored or full, out/in/both, bars, a line through the tips or dots, album art or a disc in the middle. |
-| Spectrogram visual (`assets/visuals/spectrogram/`, 2026-10-21) | the classic scrolling spectrogram and waterfall | | | the idea. Written new: the history kept as loudness in the trail, moved by whole pixels; linear or log; palette, heat or mono. |
-| Audio tunnel visual (`assets/visuals/tunnel/`, 2026-10-21) | [vizz.fm](https://vizz.fm)'s Audio Tunnel | [Mathew Preziotte](https://vizz.fm/about/) | none seen | the idea: rings of light rushing at the viewer. Written new: each ring the 32 bands at its birth, mirrored round it; a winding centre line; beat surges. |
-| Frequency hallway visual (`assets/visuals/hallway/`, 2026-10-21) | [vizz.fm](https://vizz.fm)'s Frequency Hallway | [Mathew Preziotte](https://vizz.fm/about/) | none seen | the idea: a corridor of glowing frequency bars. Written new: rows born from the bands, bars on four surfaces mirrored about each surface's middle, quads painted as soft bars, or (0.4.59) glass boxes in perspective, bright at the edges. |
-| Equalizer rings visual (`assets/visuals/eqrings/`, 2026-10-21) | [vizz.fm](https://vizz.fm)'s Equalizer Rings | [Mathew Preziotte](https://vizz.fm/about/) | none seen | the idea: concentric equalizer rings round a shader core. Written new: a slice of the spectrum per ring, dashes by level, opposite turns, a swirled noise core. |
-| Dot grid visual (`assets/visuals/dotgrid/`, 2026-10-21) | [vizz.fm](https://vizz.fm)'s Dot Grid | [Mathew Preziotte](https://vizz.fm/about/) | none seen | the idea: a grid of dots pulsing out in waves from the centre. Written new: a 4 s history read with a delay by distance; or distance as frequency. |
-| Mesh grid visual (`assets/visuals/meshgrid/`, 2026-10-22) | [vizz.fm](https://vizz.fm)'s Mesh Grid and its gallery's wireframe terrains | [Mathew Preziotte](https://vizz.fm/about/) | none seen | the idea: a 3D wireframe grid rippling into peaks and valleys with the beat; a swirl like a thumbprint. Written new: the spectrum's history as rows of a mesh (each the spectrum of a moment, against the loudest), a plane with hidden lines, a ring, or a ring turned further each row; beat ripples; lines drawn per pixel. |
-| Textured sphere visual (`assets/visuals/orb/`, 2026-10-22) | [vizz.fm](https://vizz.fm)'s Textured Sphere and its gallery's marbled orbs | [Mathew Preziotte](https://vizz.fm/about/) | none seen | the idea: a textured sphere expanding and distorting with the bass; a marbled orb; a spiky orb over its reflection. Written new: a cube sphere displaced by boiling 3D noise, marble, bands or contour lines painted per pixel, spikes from the highs, a mirrored copy for the reflection. |
-| Particle dance visual (`assets/visuals/particles/`, 2026-10-22) | [vizz.fm](https://vizz.fm)'s Particle Dance and its gallery's particle discs and bursts | [Mathew Preziotte](https://vizz.fm/about/) | none seen | the idea: thousands of glowing particles swirling into shifting clouds; a galaxy disc seen edge-on; a burst of sparks. Written new: an ABC flow and three drifting attractors, a spiral disc from the clock, sparks thrown on beats. |
-| Bug eyed visual (`assets/visuals/eyes/`, 2026-10-22) | [vizz.fm](https://vizz.fm)'s Bug Eyed | [Mathew Preziotte](https://vizz.fm/about/) | none seen | the idea: clustered reactive spheres staring out and blinking with the rhythm. Written new: eyeballs traced per pixel, one shared gaze that wanders, darts and stares, blinks on beats, pupils with the bass. |
-| Waves' Solid and Glow, scene Wavy form (`assets/visuals/waves/`, 2026-10-22) | [vizz.fm](https://vizz.fm)'s Wavy Form | [Mathew Preziotte](https://vizz.fm/about/) | none seen | the idea: stacked waveform lines rippling across the screen like an oscilloscope. Written new as two controls of Waves: rows without their fill, added as light, with a halo. |
-| Flow-field ribbons' Fall path (`assets/visuals/ribbons/fall/`, 2026-10-23) | [vizz.fm](https://vizz.fm)'s Light Fall, its six variants watched playing (Greg's screen, 2026-10-23) | [Mathew Preziotte](https://vizz.fm/about/) | none seen | the idea: a few hundred long strands bound to one path, a column falling, bending round an arc and fanning out along a floor toward the camera, with a meander, dust along the path and several camera shots; its fourth variant, two whirlpools in a wall pouring down between them, became the Whirlpools path (0.4.71). Written new: the ribbons' curl noise as the meander, strands as perspective strips with depth of field built in the vertex step, each lit by its own note, a wave of light down the path on the beat. |
-| Spike sphere visual (`assets/visuals/spikes/`, 2026-10-21) | the sphere in [audible-visuals](https://github.com/soniaboller/audible-visuals) | [Sonia Boller](https://github.com/soniaboller) | Apache-2.0 | the idea: spikes on a sphere stretched by frequency bins, yellow, red and pink by reach. No code ported. Written new: a Fibonacci sphere, a slice per spike (scattered or by latitude) against the loudest, turning in perspective, palette or classic colours. |
-| Spectrum lines visual (`assets/visuals/lines/`, 2026-10-21) | the lines in [audible-visuals](https://github.com/soniaboller/audible-visuals) | [Sonia Boller](https://github.com/soniaboller) | Apache-2.0 | the idea: the spectrum above, the waveform in the middle, the spectrum mirrored below, white going to magenta by level. No code ported. |
-| Spiral's Wavy, Flower and Circle shapes (`assets/visuals/spiral/`, 2026-10-21) | the spiral page of [audible-visuals](https://github.com/soniaboller/audible-visuals) | [Sonia Boller](https://github.com/soniaboller) | Apache-2.0 | the idea: a scatter term so fast along the line that the points alias into rosettes as its period drifts; a ring seen from above lifted by the waveform. No code ported. |
-| Waves visual (a loaded visual since 2026-10-18, `assets/visuals/waves/`) | the stacked-waveform landscape made famous by the *Unknown Pleasures* cover (Peter Saville, after a pulsar plot by Harold Craft) | | | the look only |
+## In audioviz
 
-## Queued ports (from the 2026-10-18 research), with what each takes
+| In audioviz | Inspired by |
+|---|---|
+| Crystal visual | Uberviz's Crystal |
+| Spectrum wheel visual | Uberviz's Wheel |
+| Loop visual | Uberviz's Loop |
+| Eclipse visual | Uberviz's Eclipse |
+| Ripples visual | Uberviz's Ripples |
+| Halftone, Scanlines, Mirror, Glow, Vignette and Colorify effects | Uberviz's passes |
+| Audio tunnel, Frequency hallway, Equalizer rings, Dot grid, Mesh grid, Textured sphere, Particle dance and Bug eyed visuals | vizz.fm's visuals of the same names |
+| Waves' Solid and Glow (scene Wavy form) | vizz.fm's Wavy Form |
+| Ribbons' Fall and Whirlpools paths | vizz.fm's Light Fall |
+| Radial bars visual | vizz.fm's ring visuals, and the circular spectrum of music-channel videos |
+| Spectrum bars visual | vizz.fm's bars, and the classic graphic equaliser |
+| Spiral visual | audible-visuals' spirals |
+| Spike sphere visual | audible-visuals' sphere |
+| Spectrum lines visual | audible-visuals' lines |
+| Polygon and Pulse visuals | Inigo Quilez's `sdRegularPolygon`, translated to WGSL and credited in the code |
+| Waves visual | the *Unknown Pleasures* cover (Peter Saville, after a pulsar plot by Harold Craft) |
+| Harmonograph visual | the Victorian harmonograph |
+| Spectrogram visual | the classic scrolling spectrogram |
 
-- **Waveform stack, Square** (audible-visuals; the spiral family, the sphere and the lines are built, and these two are close to Waves and Ripples): parametric spirals with a slow parameter drift displaced by the waveform; radial spikes banded by magnitude.
-- **Beat roll** (Uberviz autoMode): per beat, half the time nothing, otherwise exactly one of wobble, strobe, colorify, halftone or audio-fade; the colour/monochrome "animation" Greg noticed.
+## Credit lines
+
+A visual's `credit` field is shown in the app's panel. For a visual inspired by someone's work:
+
+*Inspired by &lt;source's visual&gt; by &lt;author&gt; (&lt;url&gt;).*

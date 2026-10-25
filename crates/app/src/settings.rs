@@ -961,7 +961,7 @@ impl Default for Warp {
 }
 
 /// Scanlines modifier: fine stripes over the picture, the broadcast / print
-/// texture of Uberviz's "Lines" pass (no code taken).
+/// texture, inspired by Uberviz's "Lines" pass.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Lines {

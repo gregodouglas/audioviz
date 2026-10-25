@@ -11,8 +11,7 @@
 // adding to that, the sway once a bar) follows the layer's Motion.
 // Colours run along the line through the palette.
 //
-// After the spiral family in audible-visuals by Sonia Boller, Apache-2.0.
-// The idea only; no code ported (see docs/INSPIRATION.md).
+// Inspired by the spirals in audible-visuals by Sonia Boller (Apache-2.0).
 
 // Item 0, kept from frame to frame: (drift in degrees, turn in radians, the
 // beat's and drops' push, eased, 0). Item 1: (the section's colour offset, eased; how sure the beat is,

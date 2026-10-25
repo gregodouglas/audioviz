@@ -4,9 +4,7 @@
 // last. A ring's brightness follows its own loudness, so quiet moments leave
 // dark gaps in the ripple. The palette runs by age or by level.
 //
-// After the Loop in Felix Turner's Uberviz (https://uberviz.io). No code
-// used; written new with Claude Code from a description
-// of the effect.
+// Inspired by the Loop in Felix Turner's Uberviz (https://uberviz.io).
 //
 // The prepare step keeps the ring history (up to 120 rings of 256 points):
 //   item 0                  (clock seconds owed, newest ring's slot, turn, beat kick)

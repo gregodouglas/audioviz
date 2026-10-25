@@ -3,7 +3,7 @@
   "name": "Spectrum lines",
   "short": "Lines",
   "summary": "Three traces: the spectrum above, the waveform through the middle, and the spectrum mirrored below.",
-  "credit": "After the lines in Sonia Boller's audible-visuals (https://github.com/soniaboller/audible-visuals, Apache License 2.0). The idea only; no code ported.",
+  "credit": "Inspired by the lines in audible-visuals by Sonia Boller (https://github.com/soniaboller/audible-visuals, Apache License 2.0).",
   "hint": "The top trace is the spectrum on a linear axis up to Highest, the middle one the waveform, the bottom one the spectrum again, upside down and running the other way. Colour runs along the palette as a point gets louder (the scene's palette gives the original's white going to magenta).",
   "items": 1,
   "line": 4608,

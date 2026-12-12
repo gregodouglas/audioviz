@@ -15,7 +15,7 @@ use crate::scene_store::SceneDef;
 use crate::color;
 use crate::settings::{AudioBand, AudioSourceKind, Blend, Key, Levelling, Matte, MatteMode, Motion, ChromaSplit, DirectorMode, Edge, EdgeColour, Feedback, Fold, FoldMode, Fractal, FractalMode, Grade, Halftone, HalftoneShape, Lines, Mirror, MirrorSide, Warp, LayerTab, Look, Luminescence, MAX_LAYERS, MAX_MODS, Mask, MaskShape, Modifier, PaletteSel, Polar, PostSettings, Ripple, Section, Settings, Space, TintMode, Glow, Vignette, Colorify};
 use crate::theme::{self, ACCENT, BAR_H, ERROR, HAIRLINE, PANEL_W, RAIL_W, TEXT, TEXT_2, TEXT_3, WARN as WARN_C};
-use crate::widgets::{self, chip, chip_width, dropdown, dropdown_help, dropdown_marked, ghost_button, group, group_help, hint, icon_choice, inspector_header, motion_icon, section_header, segmented, slider_def, slider_row, small_caps, small_caps_help, toggle_row};
+use crate::widgets::{self, dropdown, dropdown_help, dropdown_marked, ghost_button, group, group_help, hint, icon_choice, inspector_header, motion_icon, section_header, segmented, slider_def, slider_row, small_caps, small_caps_help, toggle_row};
 
 const NOTE_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
@@ -1103,6 +1103,7 @@ fn layers_section(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelS
         } else {
             match settings.layer_tab {
                 LayerTab::Visual => visual_tab(ui, settings, state, stats, layers, editing, a),
+                LayerTab::Mix => mix_tab(ui, settings, editing),
                 LayerTab::Colour => colour_tab(ui, settings, editing),
                 LayerTab::Effects => effects_tab(ui, settings, state, stats, editing, a),
             }
@@ -1112,121 +1113,100 @@ fn layers_section(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelS
     let _ = stats;
 }
 
-/// The composition: one row per slot with its hue, switch, name, band, inline
-/// opacity and order buttons; the modifier chain as chips under it.
+/// The mixer (ADR-0008): one line per layer, every layer at once. A hue
+/// grip to drag (reorder), its switch, number and visual, the blend tag,
+/// the opacity fader filling the rest, and marks for a matte, an effects
+/// chain and solo. Clicking the name focuses the layer; right-click moves
+/// or removes it.
 fn stack(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelState, a: &mut Actions, editing: usize) {
     let dragging = egui::DragAndDrop::has_payload_of_type::<usize>(ui.ctx());
     let count = settings.layer_count();
+    let mut open_tab = None;
+    // The matte and effects columns are there only while some layer has one,
+    // so the faders keep the room otherwise.
+    let any_matte = (0..count).any(|i| settings.layer(i).matte.is_some());
+    let any_fx = (0..count).any(|i| !settings.layer(i).modifiers.is_empty());
     for i in 0..count {
         let focused = i == editing;
         let hue = theme::layer_hue(i);
         let top = ui.cursor().top();
-        let has_chain = !settings.layer(i).modifiers.is_empty();
-        let item_h = 26.0 + if has_chain { 22.0 } else { 0.0 };
         if focused {
-            let r = Rect::from_min_size(pos2(ui.max_rect().min.x - 4.0, top - 2.0), vec2(ui.available_width() + 8.0, item_h + 4.0));
+            let r = Rect::from_min_size(pos2(ui.max_rect().min.x - 4.0, top - 2.0), vec2(ui.available_width() + 8.0, 30.0));
             ui.painter().rect_filled(r, 5.0, theme::with_alpha(hue, 14));
         }
+        let solo = settings.solo == Some(i);
+        let mut solo_click = false;
         ui.horizontal(|ui| {
             ui.set_height(26.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
             let drag_id = ui.scope_id().with(("layer drag", i));
             let enabled = settings.layer(i).enabled;
             ui.dnd_drag_source(drag_id, i, |ui| {
-                let (r, resp) = ui.allocate_exact_size(vec2(10.0, 22.0), Sense::hover());
+                let (r, resp) = ui.allocate_exact_size(vec2(8.0, 22.0), Sense::hover());
                 let c = if enabled || focused { hue } else { theme::with_alpha(hue, 80) };
                 ui.painter().rect_filled(Rect::from_min_size(pos2(r.min.x, r.min.y + 2.0), vec2(3.0, 18.0)), 1.5, c);
-                resp.on_hover_cursor(egui::CursorIcon::Grab);
+                resp.on_hover_text("Drag to move this layer up or down").on_hover_cursor(egui::CursorIcon::Grab);
             });
-            {
-                let l = settings.layer_mut(i);
-                mini_switch(ui, &mut l.enabled);
-                let label = egui::RichText::new(format!("{}  {}", i + 1, crate::visuals::short(&l.visual))).font(if focused { theme::bold(12.5) } else { theme::sans(12.5) }).color(if focused { TEXT } else { TEXT_2 });
-                let r = ui.add(egui::Button::new(label).frame(false)).on_hover_text(if count > 1 { "Click to edit this layer; right-click to remove it" } else { "Click to edit this layer" });
-                if r.clicked() {
-                    a.select_layer = Some(i);
+            let matte_of = settings.layer(i).matte.map(|m| (m.layer, crate::visuals::short(&settings.layer(m.layer.saturating_sub(1)).visual).to_string()));
+            let l = settings.layer_mut(i);
+            mini_switch(ui, &mut l.enabled);
+            // Number and visual, a fixed width so the faders line up.
+            let name = format!("{}  {}", i + 1, crate::visuals::short(&l.visual));
+            let text = egui::RichText::new(name).font(if focused { theme::bold(12.5) } else { theme::sans(12.5) }).color(if focused { TEXT } else if l.enabled { TEXT_2 } else { TEXT_3 });
+            let r = ui.allocate_ui_with_layout(vec2(78.0, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_width(78.0);
+                ui.add(egui::Label::new(text).truncate().sense(Sense::click()))
+            }).inner;
+            let band = if l.band.enabled { format!(" Reacts to {}.", l.band.label()) } else { String::new() };
+            let r = r.on_hover_text(format!("{}.{band} Click to edit this layer; right-click to move or remove it.", crate::visuals::short(&l.visual))).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if r.clicked() {
+                a.select_layer = Some(i);
+            }
+            r.context_menu(|ui| {
+                if ui.add_enabled(i > 0, egui::Button::new("Move up")).clicked() {
+                    a.move_layer = Some((i, i - 1));
+                    ui.close();
                 }
-                if count > 1 {
-                    r.context_menu(|ui| {
-                        if ui.button("Remove layer").clicked() {
-                            a.remove_layer = Some(i);
-                            ui.close();
-                        }
-                    });
+                if ui.add_enabled(i + 1 < count, egui::Button::new("Move down")).clicked() {
+                    a.move_layer = Some((i, i + 1));
+                    ui.close();
                 }
-                if l.band.enabled {
-                    chip(ui, &l.band.label(), TEXT_2, false);
+                if ui.add_enabled(count > 1, egui::Button::new("Remove layer")).clicked() {
+                    a.remove_layer = Some(i);
+                    ui.close();
+                }
+            });
+            // The blend tag: click for the Mix tab.
+            let tag_c = if l.blend == Blend::Add { TEXT_3 } else { hue };
+            if row_mark(ui, 32.0, Some(l.blend.tag()), tag_c).is_some_and(|r| r.on_hover_text(format!("{}: {} Click for the Mix tab.", l.blend.name(), l.blend.summary())).clicked()) {
+                open_tab = Some((i, LayerTab::Mix));
+            }
+            // The fader takes what the marks leave.
+            let gap = ui.spacing().item_spacing.x;
+            let marks = 16.0 + gap + if any_matte { 16.0 + gap } else { 0.0 } + if any_fx { 24.0 + gap } else { 0.0 };
+            let w = (ui.available_width() - marks).max(24.0);
+            let tip = if l.show { "Opacity: how much of this layer goes into the mix. Drag or click; double-click for 1. Its Brightness is on the Mix tab." } else { "Opacity. Show is off: this layer is only a matte for another." };
+            widgets::fader(ui, &mut l.opacity, 1.0, vec2(w, 18.0), hue, !l.enabled || !l.show).on_hover_text(tip);
+            if let Some(r) = row_mark(ui, if any_matte { 16.0 } else { 0.0 }, matte_of.as_ref().map(|_| "M"), hue) {
+                let (n, v) = matte_of.clone().unwrap_or_default();
+                if r.on_hover_text(format!("Matte: shown through layer {n} ({v}). Click for the Mix tab.")).clicked() {
+                    open_tab = Some((i, LayerTab::Mix));
                 }
             }
-            let solo = settings.solo == Some(i);
-            let mut solo_click = false;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if arrow_button(ui, false, i + 1 < count) {
-                    a.move_layer = Some((i, i + 1));
+            let n = l.modifiers.len();
+            let fx = (n > 0).then(|| format!("Fx{n}"));
+            if let Some(r) = row_mark(ui, if any_fx { 24.0 } else { 0.0 }, fx.as_deref(), if l.modifiers.iter().any(|m| m.enabled()) { hue } else { TEXT_3 }) {
+                let names: Vec<&str> = l.modifiers.iter().map(|m| m.name()).collect();
+                if r.on_hover_text(format!("Effects: {}. Click for the Effects tab.", names.join(", "))).clicked() {
+                    open_tab = Some((i, LayerTab::Effects));
                 }
-                if arrow_button(ui, true, i > 0) {
-                    a.move_layer = Some((i, i - 1));
-                }
-                let l = settings.layer_mut(i);
-                if l.enabled {
-                    let v = ui.visuals_mut();
-                    v.widgets.inactive.bg_fill = theme::with_alpha(TEXT_3, 110);
-                    v.selection.bg_fill = theme::with_alpha(hue, 150);
-                    ui.spacing_mut().interact_size.y = 16.0;
-                    ui.label(egui::RichText::new(format!("{:.2}", l.opacity)).font(theme::mono(10.5)).color(TEXT_2));
-                    ui.spacing_mut().slider_width = 56.0;
-                    ui.add(egui::Slider::new(&mut l.opacity, 0.0..=1.0).show_value(false)).on_hover_text("Opacity: how much of this layer goes into the mix. Brightness, under the visual, is its gain");
-                }
-                if chip(ui, "S", if solo { WARN_C } else { TEXT_3 }, true).on_hover_text("Solo: show only this layer while tuning").clicked() {
-                    solo_click = true;
-                }
-            });
-            if solo_click {
-                settings.solo = if solo { None } else { Some(i) };
+            }
+            if row_mark(ui, 16.0, Some("S"), if solo { WARN_C } else { TEXT_3 }).is_some_and(|r| r.on_hover_text("Solo: show only this layer while tuning").clicked()) {
+                solo_click = true;
             }
         });
-        if has_chain {
-            // One line of chips: as many as fit, then "+N" for the rest (it
-            // opens the Effects tab), so a long chain never wraps or widens.
-            let mut open_tab = false;
-            ui.horizontal(|ui| {
-                ui.add_space(24.0);
-                let gap = ui.spacing().item_spacing.x;
-                let l = settings.layer(i);
-                let names: Vec<&str> = l.modifiers.iter().map(|m| m.name()).collect();
-                let widths: Vec<f32> = names.iter().map(|n| chip_width(ui, n) + gap).collect();
-                let more_w = chip_width(ui, &format!("+{}", names.len())) + gap;
-                let avail = ui.available_width();
-                let total: f32 = widths.iter().sum();
-                let fit = if total <= avail {
-                    names.len()
-                } else {
-                    let mut used = 0.0;
-                    widths.iter().take_while(|w| {
-                        used += **w;
-                        used + more_w <= avail
-                    }).count()
-                };
-                for (j, m) in l.modifiers.iter().enumerate().take(fit) {
-                    let c = if m.enabled() { hue } else { TEXT_3 };
-                    if chip(ui, m.name(), c, true).on_hover_text(format!("{} Click to open its controls.", m.summary())).clicked() {
-                        a.select_layer = Some(i);
-                        state.editing_mod = j;
-                        state.mod_open = true;
-                        state.mod_layer = i;
-                    }
-                }
-                if fit < names.len() {
-                    let rest = names[fit..].join(", ");
-                    if chip(ui, &format!("+{}", names.len() - fit), hue, true).on_hover_text(rest).clicked() {
-                        a.select_layer = Some(i);
-                        state.mod_open = false;
-                        open_tab = true;
-                    }
-                }
-            });
-            if open_tab {
-                settings.layer_tab = LayerTab::Effects;
-            }
+        if solo_click {
+            settings.solo = if solo { None } else { Some(i) };
         }
         if dragging {
             let bottom = ui.cursor().top();
@@ -1237,6 +1217,11 @@ fn stack(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelState, a: 
             }
         }
         ui.add_space(2.0);
+    }
+    if let Some((i, tab)) = open_tab {
+        a.select_layer = Some(i);
+        state.mod_open = false;
+        settings.layer_tab = tab;
     }
     if count < MAX_LAYERS {
         ui.horizontal(|ui| {
@@ -1254,6 +1239,20 @@ fn stack(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelState, a: 
             }
         });
     }
+}
+
+/// A mark in a mixer row: a fixed width, so the rows line up, with a chip in
+/// it when there is something to mark. The chip's response, when drawn.
+fn row_mark(ui: &mut egui::Ui, w: f32, text: Option<&str>, color: Color32) -> Option<egui::Response> {
+    if w <= 0.0 {
+        return None;
+    }
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 16.0), if text.is_some() { Sense::click() } else { Sense::hover() });
+    let text = text?;
+    let fill = if resp.hovered() { theme::with_alpha(color, 50) } else { theme::with_alpha(color, 22) };
+    ui.painter().rect_filled(rect, 8.0, fill);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, theme::mono(10.5), color);
+    Some(resp.on_hover_cursor(egui::CursorIcon::PointingHand))
 }
 
 fn visual_tab(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelState, stats: &Stats, layers: &mut [Box<dyn Scene>], editing: usize, a: &mut Actions) {
@@ -1351,12 +1350,9 @@ fn visual_tab(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelState
 }
 
 /// The controls every layer has, in the same place whatever its visual and
-/// whichever tab is open: which visual, how it blends and moves, what it
-/// reacts to, its palette and its brightness.
+/// whichever tab is open: which visual, how it moves, what it reacts to and
+/// its palette. How it mixes is on the Mix tab.
 fn layer_block(ui: &mut egui::Ui, settings: &mut Settings, stats: &Stats, editing: usize) {
-    let shared = settings.space == Space::Shared;
-    // The other layers, for the matte list: (index, "2 · Ribbons").
-    let others: Vec<(usize, String)> = (0..settings.layer_count()).filter(|&i| i != editing).map(|i| (i, format!("{} · {}", i + 1, crate::visuals::short(&settings.layer(i).visual)))).collect();
     let cost = stats.gpu.part(crate::gpu_timer::Part::Visual(editing as u8)).map(|t| format!(" {} of GPU a frame; the whole layer {}.", ms(t), ms(stats.gpu.layer(editing)))).unwrap_or_default();
     let l = settings.layer_mut(editing);
     // Folders added while running show up without a restart.
@@ -1377,49 +1373,6 @@ fn layer_block(ui: &mut egui::Ui, settings: &mut Settings, stats: &Stats, editin
             l.modifiers.insert(0, Modifier::Fold(Default::default()));
         }
     }
-    // How it meets the layers below (ADR-0008): blend, key, matte,
-    // levelling, show. The mixer of increment 3 gives these a proper home.
-    let in_space = shared && crate::shader_visual::can_join_space(&l.visual);
-    if in_space {
-        hint(ui, "In the shared space the layers' light joins as one picture: the space blends by its top layer's Blend, Key and Matte. Brightness balances this layer against the others.");
-    }
-    let names: Vec<String> = Blend::ALL.iter().map(|b| format!("{} · {}", b.group(), b.name())).collect();
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    if let Some(i) = dropdown_help(ui, "Blend", &names, Blend::ALL.iter().position(|b| *b == l.blend), |i| Some(Blend::ALL[i].summary())) {
-        l.blend = Blend::ALL[i];
-    }
-    let auto = l.blend.auto_key();
-    let keys: Vec<String> = Key::ALL.iter().map(|k| if *k == Key::Auto { format!("Auto ({})", auto.name()) } else { k.name().to_string() }).collect();
-    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-    if let Some(i) = dropdown_help(ui, "Key", &keys, Key::ALL.iter().position(|k| *k == l.key.mode), |i| Some(Key::ALL[i].summary())) {
-        l.key.mode = Key::ALL[i];
-    }
-    if (if l.key.mode == Key::Auto { auto } else { l.key.mode }) == Key::Light {
-        slider_def(ui, "Threshold", &mut l.key.threshold, Some(0.0), 0.0..=4.0, |v| format!("{v:.2}"), false).on_hover_text("How bright it must be to cover, in its lit average: 1 covers from as bright as its lit parts are on average.");
-        slider_def(ui, "Softness", &mut l.key.softness, Some(1.0), 0.05..=4.0, |v| format!("{v:.2}"), false).on_hover_text("How gradually it goes from showing through to covering.");
-    }
-    let mut items: Vec<&str> = vec!["None"];
-    items.extend(others.iter().map(|(_, n)| n.as_str()));
-    let sel = match l.matte {
-        None => Some(0),
-        Some(m) => others.iter().position(|(i, _)| *i + 1 == m.layer).map(|p| p + 1),
-    };
-    if let Some(i) = dropdown_help(ui, "Matte", &items, sel, |i| Some(if i == 0 { "Shown everywhere.".to_string() } else { "Shown only through that layer's light (or its dark, inverted).".to_string() })) {
-        l.matte = if i == 0 { None } else { Some(Matte { layer: others[i - 1].0 + 1, ..l.matte.unwrap_or_default() }) };
-    }
-    if let Some(m) = l.matte.as_mut() {
-        let modes: Vec<&str> = MatteMode::ALL.iter().map(|m| m.name()).collect();
-        if let Some(i) = dropdown(ui, "Matte by", &modes, MatteMode::ALL.iter().position(|x| *x == m.mode)) {
-            m.mode = MatteMode::ALL[i];
-        }
-        slider_def(ui, "Matte threshold", &mut m.threshold, Some(0.0), 0.0..=4.0, |v| format!("{v:.2}"), false).on_hover_text("How bright that layer must be to let this one through, in its lit average.");
-        slider_def(ui, "Matte softness", &mut m.softness, Some(1.0), 0.05..=4.0, |v| format!("{v:.2}"), false);
-    }
-    let mut levelled = l.levelling == Levelling::Auto;
-    if toggle_row(ui, "Levelled", &mut levelled).on_hover_text("Brought to the same brightness as the other layers, so opacity is the mix. Off: as the visual draws it, darks stay dark (good for a matte or a multiply).").changed() {
-        l.levelling = if levelled { Levelling::Auto } else { Levelling::Off };
-    }
-    toggle_row(ui, "Show", &mut l.show).on_hover_text("Off draws nothing of this layer itself, while another layer can still use it as a matte.");
     // Motion: four icons, the dot under the one the visual suits; choosing
     // that one again leaves the layer following the visual.
     let suits = crate::shader_visual::default_motion(&l.visual);
@@ -1472,7 +1425,63 @@ fn layer_block(ui: &mut egui::Ui, settings: &mut Settings, stats: &Stats, editin
         });
         ui.add_space(2.0);
     }
-    slider_def(ui, "Brightness", &mut l.brightness, Some(0.0), -3.0..=3.0, |v| if v.abs() < 0.05 { "as levelled".into() } else { format!("{v:+.1} stops") }, false).on_hover_text("Light after levelling: +1 doubles it, -1 halves it. Opacity, in the layer's row, is its share of the mix.");
+}
+
+/// The Mix tab (ADR-0008): how the focused layer meets the ones below it.
+fn mix_tab(ui: &mut egui::Ui, settings: &mut Settings, editing: usize) {
+    let shared = settings.space == Space::Shared;
+    // The other layers, for the matte list: (index, "2 · Ribbons").
+    let others: Vec<(usize, String)> = (0..settings.layer_count()).filter(|&i| i != editing).map(|i| (i, format!("{} · {}", i + 1, crate::visuals::short(&settings.layer(i).visual)))).collect();
+    let l = settings.layer_mut(editing);
+    if shared && crate::shader_visual::can_join_space(&l.visual) {
+        hint(ui, "In the shared space the layers' light joins as one picture: the space blends by its top layer's Blend, Key and Matte. Brightness balances this layer against the others.");
+        ui.add_space(4.0);
+    }
+    let names: Vec<String> = Blend::ALL.iter().map(|b| format!("{} · {}", b.group(), b.name())).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    if let Some(i) = dropdown_help(ui, "Blend", &names, Blend::ALL.iter().position(|b| *b == l.blend), |i| Some(Blend::ALL[i].summary())) {
+        l.blend = Blend::ALL[i];
+    }
+    slider_def(ui, "Opacity", &mut l.opacity, Some(1.0), 0.0..=1.0, |v| format!("{v:.2}"), false).on_hover_text("How much of this layer goes into the mix; the fader in its row is the same.");
+    slider_def(ui, "Brightness", &mut l.brightness, Some(0.0), -3.0..=3.0, |v| if v.abs() < 0.05 { "as levelled".into() } else { format!("{v:+.1} stops") }, false).on_hover_text("Light after levelling: +1 doubles it, -1 halves it. Opacity is its share of the mix.");
+    let mut levelled = l.levelling == Levelling::Auto;
+    if toggle_row(ui, "Levelled", &mut levelled).on_hover_text("Brought to the same brightness as the other layers, so opacity is the mix. Off: as the visual draws it, darks stay dark (good for a matte or a multiply).").changed() {
+        l.levelling = if levelled { Levelling::Auto } else { Levelling::Off };
+    }
+    toggle_row(ui, "Show", &mut l.show).on_hover_text("Off draws nothing of this layer itself, while another layer can still use it as a matte.");
+
+    small_caps_help(ui, "Coverage", "Where this layer acts on the ones below. Light: where it is lit, from the threshold up, over the softness. Full: everywhere. Auto picks Light for Normal and Full for the rest.");
+    let auto = l.blend.auto_key();
+    let keys: Vec<String> = Key::ALL.iter().map(|k| if *k == Key::Auto { format!("Auto ({})", auto.name()) } else { k.name().to_string() }).collect();
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    if let Some(i) = dropdown_help(ui, "Key", &keys, Key::ALL.iter().position(|k| *k == l.key.mode), |i| Some(Key::ALL[i].summary())) {
+        l.key.mode = Key::ALL[i];
+    }
+    if (if l.key.mode == Key::Auto { auto } else { l.key.mode }) == Key::Light {
+        widgets::dial_pair(ui, "Edge",
+            widgets::Dial { name: "Threshold", value: &mut l.key.threshold, default: 0.0, range: 0.0..=4.0, help: "How bright it must be to cover, in its lit average: 1 covers from as bright as its lit parts are on average." },
+            widgets::Dial { name: "Softness", value: &mut l.key.softness, default: 1.0, range: 0.05..=4.0, help: "How gradually it goes from showing through to covering." });
+    }
+
+    small_caps_help(ui, "Matte", "Show this layer only through another layer's light (or its dark). Turn that layer's Show off to use it only as a matte.");
+    let mut items: Vec<&str> = vec!["None"];
+    items.extend(others.iter().map(|(_, n)| n.as_str()));
+    let sel = match l.matte {
+        None => Some(0),
+        Some(m) => others.iter().position(|(i, _)| *i + 1 == m.layer).map(|p| p + 1),
+    };
+    if let Some(i) = dropdown_help(ui, "Through", &items, sel, |i| Some(if i == 0 { "Shown everywhere.".to_string() } else { "Shown only through that layer's light (or its dark, inverted).".to_string() })) {
+        l.matte = if i == 0 { None } else { Some(Matte { layer: others[i - 1].0 + 1, ..l.matte.unwrap_or_default() }) };
+    }
+    if let Some(m) = l.matte.as_mut() {
+        let modes: Vec<&str> = MatteMode::ALL.iter().map(|m| m.name()).collect();
+        if let Some(i) = dropdown(ui, "By", &modes, MatteMode::ALL.iter().position(|x| *x == m.mode)) {
+            m.mode = MatteMode::ALL[i];
+        }
+        widgets::dial_pair(ui, "Edge",
+            widgets::Dial { name: "Threshold", value: &mut m.threshold, default: 0.0, range: 0.0..=4.0, help: "How bright that layer must be to let this one through, in its lit average." },
+            widgets::Dial { name: "Softness", value: &mut m.softness, default: 1.0, range: 0.05..=4.0, help: "How gradually it lets this layer through." });
+    }
 }
 
 /// The guide to making visuals (docs/building-visuals.md).

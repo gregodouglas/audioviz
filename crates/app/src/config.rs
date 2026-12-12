@@ -278,6 +278,19 @@ mod tests {
     }
 
     #[test]
+    fn blend_tags_fit_a_mixer_row_and_the_mix_tab_saves() {
+        use crate::settings::{Blend, LayerTab};
+        for b in Blend::ALL {
+            assert!(b.tag().chars().count() <= 4, "{b:?}");
+        }
+        let mut s = Settings::default();
+        s.layer_tab = LayerTab::Mix;
+        let text = serde_json::to_string(&s).unwrap();
+        assert!(text.contains(r#""layer_tab":"mix""#));
+        assert_eq!(parse(&text).unwrap().layer_tab, LayerTab::Mix);
+    }
+
+    #[test]
     fn current_format_round_trips() {
         let s = Settings::default();
         let text = serde_json::to_string(&s).unwrap();

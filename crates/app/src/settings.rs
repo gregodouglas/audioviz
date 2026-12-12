@@ -1311,6 +1311,25 @@ impl Blend {
             Blend::Luminosity => "Luminosity",
         }
     }
+    /// Four letters at most, for the tag in a mixer row.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Blend::Add => "Add",
+            Blend::Screen => "Scrn",
+            Blend::Lighten => "Ltn",
+            Blend::Normal => "Norm",
+            Blend::Multiply => "Mult",
+            Blend::Darken => "Dark",
+            Blend::Overlay => "Ovly",
+            Blend::SoftLight => "Soft",
+            Blend::Difference => "Diff",
+            Blend::Exclusion => "Excl",
+            Blend::Subtract => "Sub",
+            Blend::Hue => "Hue",
+            Blend::Colour => "Col",
+            Blend::Luminosity => "Lum",
+        }
+    }
     /// The coverage the Auto key gives: Normal covers by its light, the
     /// others apply over the whole frame.
     pub fn auto_key(self) -> Key {
@@ -1798,15 +1817,18 @@ impl AudioSourceKind {
 pub enum LayerTab {
     #[default]
     Visual,
+    /// How the layer meets the ones below it (ADR-0008).
+    Mix,
     Colour,
     Effects,
 }
 
 impl LayerTab {
-    pub const ALL: [LayerTab; 3] = [LayerTab::Visual, LayerTab::Colour, LayerTab::Effects];
+    pub const ALL: [LayerTab; 4] = [LayerTab::Visual, LayerTab::Mix, LayerTab::Colour, LayerTab::Effects];
     pub fn name(self) -> &'static str {
         match self {
             LayerTab::Visual => "Visual",
+            LayerTab::Mix => "Mix",
             LayerTab::Colour => "Colour",
             LayerTab::Effects => "Effects",
         }

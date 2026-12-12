@@ -144,6 +144,134 @@ fn slider_line<Num: egui::emath::Numeric>(ui: &mut Ui, label: &str, value: &mut 
     out.expect("slider row")
 }
 
+/// One knob of a `dial_pair`.
+pub struct Dial<'a> {
+    pub name: &'a str,
+    pub value: &'a mut f32,
+    pub default: f32,
+    pub range: std::ops::RangeInclusive<f32>,
+    pub help: &'a str,
+}
+
+/// Two dials on one line (ADR-0008), for values that go together (a
+/// threshold and its softness): the label, then two knobs, each with its
+/// name and value beside it. Drag a knob up or down (Shift for fine steps),
+/// double-click it to reset, click the value to type one. True when changed.
+pub fn dial_pair(ui: &mut Ui, label: &str, a: Dial, b: Dial) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let label_w = 72.0;
+        ui.allocate_ui_with_layout(vec2(label_w, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_width(label_w);
+            ui.add(egui::Label::new(egui::RichText::new(label).size(12.5).color(TEXT)).truncate());
+        });
+        let cell = ((ui.available_width() - 8.0) / 2.0).max(60.0);
+        for d in [a, b] {
+            ui.allocate_ui_with_layout(vec2(cell, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_width(cell);
+                changed |= dial(ui, d);
+            });
+        }
+    });
+    changed
+}
+
+fn dial(ui: &mut Ui, d: Dial) -> bool {
+    let (lo, hi) = (*d.range.start(), *d.range.end());
+    let span = (hi - lo).max(1e-6);
+    let before = *d.value;
+    let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click_and_drag());
+    if resp.dragged() {
+        let fine = ui.input(|i| i.modifiers.shift);
+        let delta = resp.drag_delta();
+        let step = span / if fine { 800.0 } else { 160.0 };
+        *d.value = (*d.value + (delta.x - delta.y) * step).clamp(lo, hi);
+    }
+    if resp.double_clicked() {
+        *d.value = d.default;
+    }
+    // The arc runs from bottom left round the top to bottom right, 270 degrees.
+    let angle = |v: f32| (135.0f32 + 270.0 * ((v - lo) / span).clamp(0.0, 1.0)).to_radians();
+    let c = rect.center();
+    let r = 10.0;
+    let at = |a: f32, rr: f32| pos2(c.x + rr * a.cos(), c.y + rr * a.sin());
+    let arc = |a0: f32, a1: f32| -> Vec<Pos2> {
+        let n = (((a1 - a0).abs() / 0.12).ceil() as usize).max(1);
+        (0..=n).map(|k| at(a0 + (a1 - a0) * k as f32 / n as f32, r)).collect()
+    };
+    let p = ui.painter();
+    let hot = resp.hovered() || resp.dragged();
+    p.circle_filled(c, r - 3.0, if hot { theme::RAISED } else { theme::with_alpha(theme::RAISED, 160) });
+    p.add(egui::Shape::line(arc(angle(lo), angle(hi)), Stroke::new(2.5, theme::with_alpha(TEXT_3, 130))));
+    let a = angle(*d.value);
+    let at_default = (*d.value - d.default).abs() <= 1e-4 * (1.0 + d.default.abs());
+    if (*d.value - lo).abs() > 1e-6 {
+        p.add(egui::Shape::line(arc(angle(lo), a), Stroke::new(2.5, if at_default { TEXT_2 } else { ACCENT })));
+    }
+    p.line_segment([at(a, 3.0), at(a, r - 1.0)], Stroke::new(2.0, if hot { TEXT } else { TEXT_2 }));
+    let ad = angle(d.default);
+    p.line_segment([at(ad, r + 1.5), at(ad, r + 3.5)], Stroke::new(1.0, TEXT_3));
+    let resp = resp.on_hover_cursor(egui::CursorIcon::ResizeVertical);
+    resp.on_hover_text(format!("{} Drag up or down (Shift for fine steps); double-click to reset.", d.help));
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.add(egui::Label::new(egui::RichText::new(d.name).size(10.5).color(TEXT_2)).extend());
+        let v = ui.visuals_mut();
+        v.widgets.inactive.bg_fill = Color32::TRANSPARENT;
+        v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+        v.widgets.inactive.bg_stroke = Stroke::NONE;
+        v.widgets.hovered.bg_fill = theme::RAISED;
+        v.widgets.hovered.weak_bg_fill = theme::RAISED;
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0, HAIRLINE);
+        v.widgets.inactive.fg_stroke = Stroke::new(1.0, if at_default { TEXT_2 } else { TEXT });
+        ui.style_mut().drag_value_text_style = egui::TextStyle::Small;
+        ui.style_mut().text_styles.insert(egui::TextStyle::Small, theme::mono(11.5));
+        ui.spacing_mut().button_padding = vec2(2.0, 0.0);
+        ui.spacing_mut().interact_size.y = 14.0;
+        let dv = egui::DragValue::new(d.value).range(d.range.clone()).speed(span / 400.0).fixed_decimals(2).update_while_editing(false);
+        ui.add(dv).on_hover_text("drag for fine steps, click to type");
+    });
+    *d.value != before
+}
+
+/// A fader that fills a mixer row (ADR-0008): filled to the value in the
+/// layer's hue, the value printed in it. Press or drag puts it where the
+/// pointer is (Shift drags in fine steps); double-click resets it.
+pub fn fader(ui: &mut Ui, value: &mut f32, default: f32, size: Vec2, color: Color32, dim: bool) -> Response {
+    let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let before = *value;
+    let w = rect.width().max(1.0);
+    if let Some(pos) = resp.interact_pointer_pos() {
+        let fine = ui.input(|i| i.modifiers.shift);
+        if fine && resp.dragged() {
+            *value += resp.drag_delta().x / w * 0.2;
+        } else if resp.drag_started() || resp.clicked() || (resp.dragged() && !fine) {
+            *value = (pos.x - rect.min.x) / w;
+        }
+    }
+    if resp.double_clicked() {
+        *value = default;
+    }
+    *value = value.clamp(0.0, 1.0);
+    if *value != before {
+        resp.mark_changed();
+    }
+    let p = ui.painter();
+    let hot = resp.hovered() || resp.dragged();
+    p.rect_filled(rect, 3.0, theme::RAISED);
+    let fill = Rect::from_min_size(rect.min, vec2(w * *value, rect.height()));
+    p.rect_filled(fill, 3.0, theme::with_alpha(color, if dim { 35 } else if hot { 120 } else { 90 }));
+    if *value > 0.0 {
+        p.vline(fill.max.x - 1.0, rect.y_range(), Stroke::new(2.0, theme::with_alpha(color, if dim { 90 } else { 230 })));
+    }
+    if hot {
+        p.rect_stroke(rect, 3.0, Stroke::new(1.0, HAIRLINE), egui::StrokeKind::Inside);
+    }
+    p.text(pos2(rect.max.x - 5.0, rect.center().y), egui::Align2::RIGHT_CENTER, format!("{:.2}", *value), theme::mono(10.5), if dim { TEXT_3 } else { TEXT });
+    resp.on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+}
+
 fn d_as<Num: egui::emath::Numeric>(_d: f64, default: Option<Num>) -> Num {
     default.expect("default")
 }

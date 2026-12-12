@@ -13,7 +13,7 @@ Rewritten 2026-10-23 at 0.4.76. Done items were dropped from this file; the phas
 
 Greg's priority as of 2026-12-11. Increment 1 (0.4.80) is done: the lab's `--mix`, eight layers allocated when used, opacity 0 to 1. Next:
 
-2. The compositor: coverage (Light and Full keys), the blend groups, Levelling Off, mattes; then the Drawn key. The levelling and blend pass costs about 0.47 ms a layer at 1600x1000 today: measure it with eight layers on.
+2. The compositor: done in 0.4.81 (14 blend modes, Light and Full keys, mattes, Levelling and Show per layer, the meter in parallel). Still to do: the Drawn key (a visual's own alpha, carried through the effects), and the Coverage matte modes with it. Multiply still darkens by the absolute levelled light (0.06), kept for old scenes' pixels; with a fixed exposure it is very dark.
 3. The mixer and the Mix tab, with a dial widget.
 4. The mix moves: layer links, Swap.
 5. Transforms. 6. Mix effects. 7. Factory scenes that use it all, then the hand-test pass below on the new panel.

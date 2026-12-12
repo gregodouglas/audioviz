@@ -119,7 +119,7 @@ Your picture is not shown as is. Per layer, in order:
 
 1. **The effect chain** (Kaleidoscope, Glow, Mirror, Halftone and the rest), each a pass over your picture.
 2. **Levelling** (when the Picture's Auto exposure is on, the default): the layer is scaled so the average brightness of its *lit* part lands on a fixed target, eased over about 1.5 s. So absolute brightness hardly matters: a visual drawn ten times brighter looks the same a second later. What matters is contrast within your picture, and what counts as "lit": any pixel above about 1e-6. **End your glows at exactly zero** (`max(exp(-d / k) - 0.002, 0.0)`, as the examples do); a tail that never ends makes the whole frame count as lit, the average drops, and your bright parts are pushed up to compensate.
-3. **Blend** into the scene with the layer's opacity (Add, Over, Screen or Multiply; slot 1 on top).
+3. **Blend** into the scene with the layer's opacity, by its blend mode (Add, Normal, Screen, Multiply, Difference and ten more), over its coverage and through its matte if it has one (ADR-0008; slot 1 on top).
 4. **The Picture**, once for the whole scene: exposure, bloom, grain, saturation and the tonemapping look (Film rolls bright colours towards white, Neon keeps their hue).
 
 ### The music

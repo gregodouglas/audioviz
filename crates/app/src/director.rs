@@ -17,21 +17,96 @@ use crate::bandfilter::{BandPass, band_features};
 use crate::color;
 use crate::scene::{self, FrameCtx, HDR_FORMAT, Pyramid, Scene, fullscreen_pass, fullscreen_pass2, hdr_pyramid, hdr_texture};
 use crate::rng::Rng;
-use crate::settings::{DirectorMode, EdgeColour, Space, FoldMode, FractalMode, HalftoneShape, Layer, MirrorSide, MAX_LAYERS, MAX_MODS, MaskShape, Modifier, Settings, TintMode};
+use crate::settings::{DirectorMode, EdgeColour, Space, FoldMode, FractalMode, HalftoneShape, Key, Layer, Levelling, Matte, MirrorSide, MAX_LAYERS, MAX_MODS, MaskShape, Modifier, Settings, TintMode};
 use crate::shaders::ShaderSet;
 use crate::gpu_timer::{GpuTimer, Part};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
 struct LayerParams {
+    /// mix x gain: the product Add, Screen and Multiply use.
     opacity: f32,
     dt: f32,
     /// bit0: apply the layer's levelling gain; bit1: first layer (meets
     /// black); bit2: level by the bright part only (`Scene::level_bright`);
-    /// bit3: a shared space (a higher bright-part floor).
+    /// bit3: a shared space (a higher bright-part floor); bit4: the matte
+    /// layer is levelled.
     flags: u32,
     /// `settings::Blend` as u32.
     blend: u32,
+    /// 2^brightness (a space: its weight).
+    gain: f32,
+    /// Opacity with its fade.
+    mix: f32,
+    /// 0 full, 1 light.
+    key: u32,
+    key_lo: f32,
+    key_soft: f32,
+    /// 0 none, 1 light, 2 inverse light.
+    matte: u32,
+    matte_lo: f32,
+    matte_soft: f32,
+    /// The matte layer's fade level.
+    matte_level: f32,
+    _pad: [f32; 3],
+}
+
+/// How one stack entry meets the composite (ADR-0008): its layer's blend,
+/// key and matte (a space's: its top member's), with the matte resolved to
+/// the picture it reads this frame.
+#[derive(Clone, Copy, Default)]
+struct MixSpec {
+    blend: u32,
+    key: u32,
+    key_lo: f32,
+    key_soft: f32,
+    matte: u32,
+    matte_lo: f32,
+    matte_soft: f32,
+    matte_level: f32,
+    matte_levelled: bool,
+}
+
+impl MixSpec {
+    /// `matte`: the layer's matte when its layer is drawn, with that layer's
+    /// fade level and whether it is levelled.
+    fn of(l: &Layer, matte: Option<(Matte, f32, bool)>) -> Self {
+        let key = match l.key.mode {
+            Key::Auto => l.blend.auto_key(),
+            k => k,
+        };
+        let (m, level, levelled) = matte.map_or((None, 0.0, false), |(m, lv, ld)| (Some(m), lv, ld));
+        Self {
+            blend: l.blend as u32,
+            key: (key == Key::Light) as u32,
+            key_lo: l.key.threshold,
+            key_soft: l.key.softness,
+            matte: m.map_or(0, |m| 1 + m.mode as u32),
+            matte_lo: m.map_or(0.0, |m| m.threshold),
+            matte_soft: m.map_or(1.0, |m| m.softness),
+            matte_level: level,
+            matte_levelled: levelled,
+        }
+    }
+
+    fn params(&self, opacity: f32, gain: f32, mix: f32, dt: f32, flags: u32) -> LayerParams {
+        LayerParams {
+            opacity,
+            dt,
+            flags: flags | if self.matte_levelled { 16 } else { 0 },
+            blend: self.blend,
+            gain,
+            mix,
+            key: self.key,
+            key_lo: self.key_lo,
+            key_soft: self.key_soft,
+            matte: self.matte,
+            matte_lo: self.matte_lo,
+            matte_soft: self.matte_soft,
+            matte_level: self.matte_level,
+            _pad: [0.0; 3],
+        }
+    }
 }
 
 /// Per-layer meter state: a 1/8 downsample and a ping-ponged 1x1 gain
@@ -39,6 +114,9 @@ struct LayerParams {
 /// (layer_seen.wgsl), ping-ponged too.
 struct Meter {
     down: wgpu::TextureView,
+    /// The grid's column maxima and sums (32x1 each; ADR-0008).
+    col_max: wgpu::TextureView,
+    col_sum: wgpu::TextureView,
     state: [wgpu::TextureView; 2],
     cur: usize,
     seen: [wgpu::TextureView; 2],
@@ -49,6 +127,8 @@ impl Meter {
     fn new(device: &wgpu::Device, i: usize, width: u32, height: u32) -> Self {
         Self {
             down: hdr_texture(device, &format!("layer {i} down"), width / 8, height / 8),
+            col_max: hdr_texture(device, &format!("layer {i} meter columns max"), 32, 1),
+            col_sum: hdr_texture(device, &format!("layer {i} meter columns sum"), 32, 1),
             state: [hdr_texture(device, &format!("layer {i} meter a"), 1, 1), hdr_texture(device, &format!("layer {i} meter b"), 1, 1)],
             cur: 0,
             seen: [hdr_texture(device, &format!("layer {i} seen a"), 1, 1), hdr_texture(device, &format!("layer {i} seen b"), 1, 1)],
@@ -297,6 +377,8 @@ struct LayerPipelines {
     down: wgpu::RenderPipeline,
     /// The same, added to what is there (a space's glow onto its picture's).
     down_add: wgpu::RenderPipeline,
+    meter_max: wgpu::RenderPipeline,
+    meter_sum: wgpu::RenderPipeline,
     meter: wgpu::RenderPipeline,
 }
 
@@ -530,6 +612,11 @@ struct Pipes {
     blend_layout: wgpu::BindGroupLayout,
     /// What a layer's light goes through to the screen (layer_seen.wgsl), on the blend layout.
     seen: wgpu::RenderPipeline,
+    /// The compositor's (layer_blend.wgsl): picture, gain, composite, matte
+    /// picture, matte gain.
+    composite_layout: wgpu::BindGroupLayout,
+    /// 1x1 black, bound for the matte when there is none.
+    blank: wgpu::TextureView,
 }
 
 /// Per-frame inputs every layer pass reads.
@@ -843,7 +930,8 @@ impl Director {
         let sampler = scene::linear_sampler(device);
         let layer_layout = scene::tex_layout(device, "layer", 1);
         let blend_layout = scene::tex_layout(device, "layer blend", 2);
-        let layer_pipelines = build_layer(device, shaders, &layer_layout, &blend_layout)?;
+        let composite_layout = scene::tex_layout(device, "layer composite", 4);
+        let layer_pipelines = build_layer(device, shaders, &layer_layout, &composite_layout)?;
         let mix_layout = scene::tex_layout(device, "mix", 1);
         let mix_pipeline = build_mix(device, shaders, &mix_layout)?;
         let one_buf = scene::uniform_buffer(device, "layer one", std::mem::size_of::<LayerParams>() as u64);
@@ -884,7 +972,7 @@ impl Director {
             outgoing: (0..MAX_LAYERS).map(|_| None).collect(),
             last_layers: (0..MAX_LAYERS).map(|i| settings.layer(i)).collect(),
             off_since: vec![None; MAX_LAYERS],
-            pipes: Pipes { mod_layout, mod_pipelines, blit, glow_blur, light, mirror_sampler, sampler, layer_layout, layer_pipelines, mix_layout, mix_pipeline, blend_layout, seen },
+            pipes: Pipes { mod_layout, mod_pipelines, blit, glow_blur, light, mirror_sampler, sampler, layer_layout, layer_pipelines, mix_layout, mix_pipeline, blend_layout, seen, composite_layout, blank: hdr_texture(device, "blank", 1, 1) },
             one_buf,
             composite: hdr_texture(device, "composite", width, height),
             composite_b: hdr_texture(device, "composite b", width, height),
@@ -1100,7 +1188,7 @@ impl Director {
 
     pub fn reload_shaders(&mut self, device: &wgpu::Device, shaders: &ShaderSet) {
         let mut errors = Vec::new();
-        match build_layer(device, shaders, &self.pipes.layer_layout, &self.pipes.blend_layout) {
+        match build_layer(device, shaders, &self.pipes.layer_layout, &self.pipes.composite_layout) {
             Ok(p) => self.pipes.layer_pipelines = p,
             Err(e) => errors.push(format!("layer: {e}")),
         }
@@ -1145,7 +1233,7 @@ impl Director {
     /// composite into `target`.
     #[allow(clippy::too_many_arguments)]
     pub fn render(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, settings: &Settings, features: &FeatureFrame, points: &[[f32; 2]], sample_rate: u32, tint: [f32; 3], art: Option<[f32; 3]>, art_image: Option<&ArtImage>, art_id: u64, dt: f32, time: f32, auto_gain: f32, target: &wgpu::TextureView, exposure: &wgpu::TextureView, timer: &mut GpuTimer) {
-        queue.write_buffer(&self.one_buf, 0, bytemuck::bytes_of(&LayerParams { opacity: 1.0, dt, flags: 0, blend: 0 }));
+        queue.write_buffer(&self.one_buf, 0, bytemuck::bytes_of(&LayerParams { opacity: 1.0, dt, gain: 1.0, mix: 1.0, ..Default::default() }));
         // Levelling: with auto exposure on, each layer is brought to its own
         // dark-field mean before mixing, so opacity is the mix ratio and a dim
         // layer is not lost under a bright one.
@@ -1218,26 +1306,81 @@ impl Director {
             self.space = Some(SpaceTargets::new(device, self.width, self.height));
         }
 
-        // The composite ping-pongs between two textures; the last pass lands
-        // in `composite`.
-        let n = stack.len();
-        for (pass, &entry) in stack.iter().enumerate() {
-            let first = pass == 0;
+        // How each entry meets the composite (ADR-0008). Its layer (a
+        // space: its top member's) gives the blend, key and matte. A matte
+        // reads the picture of the layer it names as drawn this frame (a
+        // space member's is the space's), eased in by that layer's fade
+        // level; a layer not drawn makes no matte.
+        let entry_layer = |e: &Entry| -> Layer {
+            let (out, i) = match *e {
+                Entry::Layer(out, i, _) => (out, i),
+                Entry::Space => top.map_or((false, 0), |t| (t.0, t.1)),
+            };
+            if out { self.outgoing[i].as_ref().expect("outgoing entry").layer.clone() } else { settings.layer(i) }
+        };
+        let layers_of: Vec<Layer> = stack.iter().map(entry_layer).collect();
+        let pic_of = |s: usize| -> Option<(usize, f32, bool)> {
+            let k = stack.iter().position(|e| match *e {
+                Entry::Layer(false, i, _) => i == s,
+                Entry::Space => members.iter().any(|m| !m.0 && m.1 == s),
+                Entry::Layer(true, ..) => false,
+            })?;
+            // How far its fade has come (its level over its opacity): a
+            // matte is whole once its layer is in, whatever its opacity.
+            let level = entries.iter().find(|e| !e.0 && e.1 == s).map_or(0.0, |e| e.2);
+            let level = (level / settings.layer(s).opacity.max(1e-3)).min(1.0);
+            let levelled = frame.level && (matches!(stack[k], Entry::Space) || settings.layer(s).levelling == Levelling::Auto);
+            Some((k, level, levelled))
+        };
+        let mut matte_src: Vec<Option<usize>> = Vec::with_capacity(stack.len());
+        let mut specs: Vec<MixSpec> = Vec::with_capacity(stack.len());
+        for (k, l) in layers_of.iter().enumerate() {
+            let src = l.matte.and_then(|m| m.layer.checked_sub(1)).and_then(pic_of).filter(|s| s.0 != k);
+            matte_src.push(src.map(|s| s.0));
+            specs.push(MixSpec::of(l, l.matte.zip(src).map(|(m, s)| (m, s.1, s.2))));
+        }
+        // Only shown entries blend; the first of them meets black.
+        let shown: Vec<usize> = (0..stack.len()).filter(|&k| layers_of[k].show).collect();
+        let first_shown = shown.first().copied();
+
+        // Every entry's picture first, so a matte can read any of them.
+        let mut pics: Vec<Option<Pic>> = Vec::with_capacity(stack.len());
+        for (k, &entry) in stack.iter().enumerate() {
+            let first = Some(k) == first_shown;
+            let pic = match entry {
+                Entry::Layer(out, i, level) => {
+                    let layer = &layers_of[k];
+                    let (visual, slot) = if out {
+                        let o = self.outgoing[i].as_mut().expect("outgoing entry");
+                        (o.scene.as_mut(), &mut o.slot)
+                    } else {
+                        (self.layers[i].as_mut(), &mut self.slots[i])
+                    };
+                    let gain = layer.brightness.exp2();
+                    let levelled = frame.level && layer.levelling == Levelling::Auto;
+                    let flags = levelled as u32 | if first { 2 } else { 0 } | if visual.level_bright() { 4 } else { 0 };
+                    let params = specs[k].params(level * gain, gain, level, frame.dt, flags);
+                    Some(render_layer(device, queue, encoder, &self.pipes, &frame, visual, slot, layer, &params, timer))
+                }
+                Entry::Space => self.render_space(device, queue, encoder, settings, &frame, &members, &specs[k], first, timer),
+            };
+            pics.push(pic);
+        }
+
+        // Then the blends, bottom to top. The composite ping-pongs between
+        // two textures; the last pass lands in `composite`.
+        let n = shown.len();
+        for (pass, &k) in shown.iter().enumerate() {
+            let Some(pic) = pics[k].as_ref() else { continue };
             let (dst_read, dst_write) = if (n - 1 - pass) % 2 == 0 { (&self.composite_b, &self.composite) } else { (&self.composite, &self.composite_b) };
-            match entry {
-                Entry::Layer(true, i, level) => {
-                    let o = self.outgoing[i].as_mut().expect("outgoing entry");
-                    render_layer(device, queue, encoder, &self.pipes, &frame, o.scene.as_mut(), &mut o.slot, &o.layer, level, first, dst_read, dst_write, timer);
-                }
-                Entry::Layer(false, i, level) => {
-                    let layer = settings.layer(i);
-                    render_layer(device, queue, encoder, &self.pipes, &frame, self.layers[i].as_mut(), &mut self.slots[i], &layer, level, first, dst_read, dst_write, timer);
-                }
-                Entry::Space => {
-                    let (dst_read, dst_write) = (dst_read.clone(), dst_write.clone());
-                    self.render_space(device, queue, encoder, settings, &frame, &members, first, &dst_read, &dst_write, timer);
-                }
-            }
+            let (buf, part) = match stack[k] {
+                Entry::Layer(true, i, _) => (&self.outgoing[i].as_ref().expect("outgoing entry").slot.buf, i),
+                Entry::Layer(false, i, _) => (&self.slots[i].buf, i),
+                Entry::Space => (&self.space.as_ref().expect("space").buf, top.map_or(0, |t| t.1)),
+            };
+            timer.mark(encoder, Part::Blend(part as u8));
+            let matte = matte_src[k].and_then(|s| pics[s].as_ref());
+            blend_onto(device, encoder, &self.pipes, buf, pic, matte, dst_read, dst_write);
         }
         if n == 0 {
             scene::clear_pass(encoder, "layers (none)", &self.composite);
@@ -1270,7 +1413,7 @@ impl Director {
     /// one blend onto the composite. Members' effects are bypassed: the
     /// space is one picture.
     #[allow(clippy::too_many_arguments)]
-    fn render_space(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, settings: &Settings, fr: &Frame, members: &[(bool, usize, f32)], first: bool, dst_read: &wgpu::TextureView, dst_write: &wgpu::TextureView, timer: &mut GpuTimer) {
+    fn render_space(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, settings: &Settings, fr: &Frame, members: &[(bool, usize, f32)], spec: &MixSpec, first: bool, timer: &mut GpuTimer) -> Option<Pic> {
         let lead = members.iter().rposition(|&(out, i, _)| self.visual(out, i).leads_space());
         let order: Vec<usize> = lead.into_iter().chain((0..members.len()).filter(|&k| Some(k) != lead)).collect();
         if let Some(sp) = self.space.as_mut() {
@@ -1303,8 +1446,9 @@ impl Director {
         // space is levelled once, so it counts as its members (by their
         // levels) to reach the Picture as bright as they would have.
         let weight = members.iter().map(|m| m.2.min(1.0)).sum::<f32>().max(1.0);
-        let Some(sp) = self.space.as_mut() else { return };
-        queue.write_buffer(&sp.buf, 0, bytemuck::bytes_of(&LayerParams { opacity: if fr.level { weight } else { 1.0 }, dt: fr.dt, flags: fr.level as u32 | if first { 2 } else { 0 } | if bright { 4 | 8 } else { 0 }, blend: 0 }));
+        let Some(sp) = self.space.as_mut() else { return None };
+        let gain = if fr.level { weight } else { 1.0 };
+        queue.write_buffer(&sp.buf, 0, bytemuck::bytes_of(&spec.params(gain, gain, 1.0, fr.dt, fr.level as u32 | if first { 2 } else { 0 } | if bright { 4 | 8 } else { 0 })));
         let top = members.last().map_or(0, |m| m.1) as u8;
         {
             // The light target starts with no glow, everything at the far plane.
@@ -1344,7 +1488,10 @@ impl Director {
             diffuse(device, queue, encoder, &self.pipes, sp, fr);
         }
         timer.mark(encoder, Part::Blend(top));
-        meter_and_blend(device, encoder, &self.pipes, fr.level, true, &mut sp.meter, &sp.buf, &sp.out, dst_read, dst_write);
+        if fr.level {
+            meter_only(device, encoder, &self.pipes, true, &mut sp.meter, &sp.buf, &sp.out);
+        }
+        Some((sp.out.clone(), sp.meter.state[sp.meter.cur].clone()))
     }
 }
 
@@ -1450,30 +1597,41 @@ fn meter_down(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, pipes: 
     }
 }
 
-/// Meter a picture (when levelling is on; `down` when `meter_down` already
-/// ran) and blend it onto the composite by the uniform already in `buf`.
-#[allow(clippy::too_many_arguments)]
-fn meter_and_blend(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, pipes: &Pipes, level: bool, down: bool, m: &mut Meter, buf: &wgpu::Buffer, out: &wgpu::TextureView, dst_read: &wgpu::TextureView, dst_write: &wgpu::TextureView) {
+/// Meter a picture into its levelling gain (`down` when `meter_down`
+/// already ran), by the uniform already in `buf`.
+fn meter_only(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, pipes: &Pipes, down: bool, m: &mut Meter, buf: &wgpu::Buffer, out: &wgpu::TextureView) {
     let (prev_s, cur_s) = (m.cur, 1 - m.cur);
-    if level {
-        if !down {
-            meter_down(device, encoder, pipes, m, buf, out, None);
-        }
-        let g = scene::tex_group(device, &pipes.layer_layout, &[&m.down, &m.state[prev_s]], &pipes.sampler, buf);
-        fullscreen_pass(encoder, "layer meter", &m.state[cur_s], wgpu::LoadOp::Clear(wgpu::Color::BLACK), &pipes.layer_pipelines.meter, &g);
+    if !down {
+        meter_down(device, encoder, pipes, m, buf, out, None);
     }
-    let group = scene::tex_group(device, &pipes.blend_layout, &[out, &m.state[cur_s], dst_read], &pipes.sampler, buf);
-    fullscreen_pass(encoder, "layer", dst_write, wgpu::LoadOp::Clear(wgpu::Color::BLACK), &pipes.layer_pipelines.blend, &group);
-    if level {
-        m.cur = cur_s;
-    }
+    let p = &pipes.layer_pipelines;
+    let g = scene::tex_group(device, &pipes.layer_layout, &[&m.down, &pipes.blank], &pipes.sampler, buf);
+    fullscreen_pass(encoder, "layer meter columns max", &m.col_max, wgpu::LoadOp::Clear(wgpu::Color::BLACK), &p.meter_max, &g);
+    let g = scene::tex_group(device, &pipes.layer_layout, &[&m.down, &m.col_max], &pipes.sampler, buf);
+    fullscreen_pass(encoder, "layer meter columns", &m.col_sum, wgpu::LoadOp::Clear(wgpu::Color::BLACK), &p.meter_sum, &g);
+    let g = scene::tex_group(device, &pipes.layer_layout, &[&m.col_sum, &m.state[prev_s]], &pipes.sampler, buf);
+    fullscreen_pass(encoder, "layer meter", &m.state[cur_s], wgpu::LoadOp::Clear(wgpu::Color::BLACK), &p.meter, &g);
+    m.cur = cur_s;
 }
 
-/// One layer's frame: filter its audio, slew its tint, shift its palette,
-/// render the visual, run the modifier chain, meter it, and blend it onto
-/// the composite at `level` opacity.
+/// A finished picture (and its gain) and the matte's, blended onto the
+/// composite by the uniform already in `buf` (layer_blend.wgsl).
 #[allow(clippy::too_many_arguments)]
-fn render_layer(device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, pipes: &Pipes, fr: &Frame, visual: &mut dyn Scene, slot: &mut Slot, layer: &Layer, level: f32, first: bool, dst_read: &wgpu::TextureView, dst_write: &wgpu::TextureView, timer: &mut GpuTimer) {
+fn blend_onto(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, pipes: &Pipes, buf: &wgpu::Buffer, pic: &Pic, matte: Option<&Pic>, dst_read: &wgpu::TextureView, dst_write: &wgpu::TextureView) {
+    let (mt, ms) = matte.map_or((&pipes.blank, &pipes.blank), |m| (&m.0, &m.1));
+    let group = scene::tex_group(device, &pipes.composite_layout, &[&pic.0, &pic.1, dst_read, mt, ms], &pipes.sampler, buf);
+    fullscreen_pass(encoder, "layer", dst_write, wgpu::LoadOp::Clear(wgpu::Color::BLACK), &pipes.layer_pipelines.blend, &group);
+}
+
+/// A stack entry's finished picture and its levelling gain (1x1).
+type Pic = (wgpu::TextureView, wgpu::TextureView);
+
+/// One layer's frame, up to its blend: filter its audio, slew its tint,
+/// shift its palette, render the visual, run the modifier chain and meter
+/// it. Returns its finished picture and gain; the blend comes after every
+/// entry has its picture (a matte may read any of them).
+#[allow(clippy::too_many_arguments)]
+fn render_layer(device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, pipes: &Pipes, fr: &Frame, visual: &mut dyn Scene, slot: &mut Slot, layer: &Layer, params: &LayerParams, timer: &mut GpuTimer) -> Pic {
     let (dt, time) = (fr.dt, fr.time);
     let si = slot.chain.index as u8;
     let input = layer_input(fr, slot, layer);
@@ -1484,7 +1642,7 @@ fn render_layer(device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::
     visual.render(queue, encoder, &input.ctx(fr, slot, layer), layer);
     let feats: &FeatureFrame = input.features.as_ref().unwrap_or(fr.features);
     let (pal_table, pal_shift) = (&slot.palette.table, slot.palette.shift);
-    queue.write_buffer(&slot.buf, 0, bytemuck::bytes_of(&LayerParams { opacity: level * layer.brightness.exp2(), dt, flags: fr.level as u32 | if first { 2 } else { 0 } | if visual.level_bright() { 4 } else { 0 }, blend: layer.blend as u32 }));
+    queue.write_buffer(&slot.buf, 0, bytemuck::bytes_of(params));
 
     // Effects director: which pool effects are live, and a gate per slot
     // that slews toward live or resting; pinned effects stay at 1.
@@ -1664,12 +1822,15 @@ fn render_layer(device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::
             pp = (pp + 1) % 3;
         }
     }
-    let out = src;
+    let out = src.clone();
     timer.mark(encoder, Part::Blend(si));
-    meter_and_blend(device, encoder, pipes, fr.level, false, &mut slot.meter, &slot.buf, out, dst_read, dst_write);
+    if params.flags & 1 != 0 {
+        meter_only(device, encoder, pipes, false, &mut slot.meter, &slot.buf, &out);
+    }
     for j in flips {
         slot.chain.hist_cur[j] = 1 - slot.chain.hist_cur[j];
     }
+    (out, slot.meter.state[slot.meter.cur].clone())
 }
 
 fn smoothstep(x: f32) -> f32 {
@@ -1694,17 +1855,21 @@ fn build_mods(device: &wgpu::Device, shaders: &ShaderSet, layout: &wgpu::BindGro
     })
 }
 
-fn build_layer(device: &wgpu::Device, shaders: &ShaderSet, layout: &wgpu::BindGroupLayout, blend_layout: &wgpu::BindGroupLayout) -> Result<LayerPipelines, String> {
+fn build_layer(device: &wgpu::Device, shaders: &ShaderSet, layout: &wgpu::BindGroupLayout, composite_layout: &wgpu::BindGroupLayout) -> Result<LayerPipelines, String> {
     scene::guarded(device, || {
         let m = scene::shader(device, shaders, "layer.wgsl");
         let b = scene::shader(device, shaders, "layer_blend.wgsl");
         let d = scene::shader(device, shaders, "layer_down.wgsl");
         let g = scene::shader(device, shaders, "layer_meter.wgsl");
+        let gm = scene::shader(device, shaders, "layer_meter_max.wgsl");
+        let gs = scene::shader(device, shaders, "layer_meter_sum.wgsl");
         LayerPipelines {
-            blend: scene::pipeline(device, "layer blend", blend_layout, &b, HDR_FORMAT, None),
+            blend: scene::pipeline(device, "layer blend", composite_layout, &b, HDR_FORMAT, None),
             copy: scene::pipeline(device, "layer copy", layout, &m, HDR_FORMAT, None),
             down: scene::pipeline(device, "layer down", layout, &d, HDR_FORMAT, None),
             down_add: scene::pipeline(device, "layer down added", layout, &d, HDR_FORMAT, Some(scene::ADDITIVE)),
+            meter_max: scene::pipeline(device, "layer meter columns max", layout, &gm, HDR_FORMAT, None),
+            meter_sum: scene::pipeline(device, "layer meter columns", layout, &gs, HDR_FORMAT, None),
             meter: scene::pipeline(device, "layer meter", layout, &g, HDR_FORMAT, None),
         }
     })
@@ -1754,6 +1919,25 @@ mod tests {
         assert_eq!(std::mem::size_of::<ModParams>(), 80);
         assert_eq!(std::mem::offset_of!(ModParams, p0), 16);
         assert_eq!(std::mem::offset_of!(ModParams, p3), 64);
+    }
+
+    #[test]
+    fn layer_params_match_wgsl() {
+        // params.wgsl's LayerParams: 16 four-byte fields.
+        assert_eq!(std::mem::size_of::<LayerParams>(), 64);
+        assert_eq!(std::mem::offset_of!(LayerParams, gain), 16);
+        assert_eq!(std::mem::offset_of!(LayerParams, matte_level), 48);
+    }
+
+    #[test]
+    fn auto_key_is_light_for_normal_only() {
+        let mut l = Layer::new("scope", true, 1.0);
+        l.blend = crate::settings::Blend::Normal;
+        assert_eq!(MixSpec::of(&l, None).key, 1);
+        l.blend = crate::settings::Blend::Difference;
+        assert_eq!(MixSpec::of(&l, None).key, 0);
+        l.key.mode = Key::Light;
+        assert_eq!(MixSpec::of(&l, None).key, 1);
     }
 
     #[test]

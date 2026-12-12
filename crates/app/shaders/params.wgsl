@@ -50,10 +50,22 @@ struct PostParams {
 
 // Layer compositor / meter params (director.rs::LayerParams).
 struct LayerParams {
-    opacity: f32,
+    opacity: f32,     // mix x gain (the product Add, Screen and Multiply use)
     dt: f32,
-    flags: u32,       // bit0 (1): apply the layer's levelling gain; bit1 (2): first layer (nothing beneath); bit2 (4): level by the bright part only
-    blend: u32,       // 0 add, 1 over, 2 screen, 3 multiply
+    flags: u32,       // bit0 (1): apply the layer's levelling gain; bit1 (2): first layer (nothing beneath); bit2 (4): level by the bright part only; bit3 (8): a shared space; bit4 (16): the matte layer is levelled
+    blend: u32,       // settings::Blend as u32 (0 add, 1 normal, 2 screen, 3 multiply, 4.. ADR-0008)
+    gain: f32,        // 2^brightness (with a space's weight)
+    mix: f32,         // opacity with its fade
+    key: u32,         // 0 full, 1 light
+    key_lo: f32,      // the light key's threshold and softness, in lit averages
+    key_soft: f32,
+    matte: u32,       // 0 none, 1 light, 2 inverse light
+    matte_lo: f32,
+    matte_soft: f32,
+    matte_level: f32, // the matte layer's fade level
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
 };
 
 // Layer modifier params (director.rs::ModParams, 80 bytes). Each modifier

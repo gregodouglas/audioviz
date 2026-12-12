@@ -1235,39 +1235,198 @@ impl Space {
     }
 }
 
-/// Layer blend mode. Add is order-free; the others let a higher layer
-/// cover, lighten or mask what is beneath it.
+/// Layer blend mode (ADR-0008): how a layer meets the ones below it. The
+/// number is what the compositor reads (`layer_blend.wgsl`), so it never
+/// changes for a mode; the list order is `ALL`'s.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Blend {
     #[default]
-    Add,
-    /// Bright parts cover what is below (brightness is the coverage).
-    Over,
-    /// Lightens what is below without blowing out.
-    Screen,
-    /// Masks what is below: dark parts of this layer darken it.
-    Multiply,
+    Add = 0,
+    /// Covers what is below by the layer's coverage (its Key); its light on top.
+    #[serde(alias = "over")]
+    Normal = 1,
+    Screen = 2,
+    Multiply = 3,
+    Lighten = 4,
+    Darken = 5,
+    Overlay = 6,
+    SoftLight = 7,
+    Difference = 8,
+    Exclusion = 9,
+    Subtract = 10,
+    Hue = 11,
+    Colour = 12,
+    Luminosity = 13,
 }
 
 impl Blend {
-    pub const ALL: [Blend; 4] = [Blend::Add, Blend::Over, Blend::Screen, Blend::Multiply];
+    /// In the order the list shows them, by group.
+    pub const ALL: [Blend; 14] = [Blend::Add, Blend::Screen, Blend::Lighten, Blend::Normal, Blend::Multiply, Blend::Darken, Blend::Overlay, Blend::SoftLight, Blend::Difference, Blend::Exclusion, Blend::Subtract, Blend::Hue, Blend::Colour, Blend::Luminosity];
+    /// The group it is listed under.
+    pub fn group(self) -> &'static str {
+        match self {
+            Blend::Add | Blend::Screen | Blend::Lighten => "Light",
+            Blend::Normal => "Cover",
+            Blend::Multiply | Blend::Darken => "Dark",
+            Blend::Overlay | Blend::SoftLight => "Contrast",
+            Blend::Difference | Blend::Exclusion | Blend::Subtract => "Invert",
+            Blend::Hue | Blend::Colour | Blend::Luminosity => "Colour",
+        }
+    }
     /// One line for a tooltip.
     pub fn summary(self) -> &'static str {
         match self {
-            Blend::Add => "Adds light to the layers below; order does not matter.",
-            Blend::Over => "Covers the layers below where this one is bright.",
+            Blend::Add => "Adds its light to the layers below; order does not matter.",
             Blend::Screen => "Lightens without blowing out: softer than add.",
+            Blend::Lighten => "Keeps whichever is brighter, this layer or the ones below.",
+            Blend::Normal => "Covers the layers below where it covers (its Key), its own light on top.",
             Blend::Multiply => "Darkens: the layers below show only through this one's light.",
+            Blend::Darken => "Keeps whichever is darker, this layer or the ones below.",
+            Blend::Overlay => "Deepens the contrast of the layers below by this one's light and dark.",
+            Blend::SoftLight => "A gentler overlay: this layer lightens and darkens the ones below a little.",
+            Blend::Difference => "Inverts the layers below where this one is bright; black changes nothing.",
+            Blend::Exclusion => "A softer difference, greyer where both are bright.",
+            Blend::Subtract => "Takes this layer's light away from the layers below.",
+            Blend::Hue => "The layers below take this one's hues, keeping their brightness and saturation.",
+            Blend::Colour => "The layers below take this one's colour, keeping their brightness.",
+            Blend::Luminosity => "The layers below keep their colour and take this one's brightness.",
         }
     }
     pub fn name(self) -> &'static str {
         match self {
             Blend::Add => "Add",
-            Blend::Over => "Over",
             Blend::Screen => "Screen",
+            Blend::Lighten => "Lighten",
+            Blend::Normal => "Normal",
             Blend::Multiply => "Multiply",
+            Blend::Darken => "Darken",
+            Blend::Overlay => "Overlay",
+            Blend::SoftLight => "Soft light",
+            Blend::Difference => "Difference",
+            Blend::Exclusion => "Exclusion",
+            Blend::Subtract => "Subtract",
+            Blend::Hue => "Hue",
+            Blend::Colour => "Colour",
+            Blend::Luminosity => "Luminosity",
         }
+    }
+    /// The coverage the Auto key gives: Normal covers by its light, the
+    /// others apply over the whole frame.
+    pub fn auto_key(self) -> Key {
+        if self == Blend::Normal { Key::Light } else { Key::Full }
+    }
+}
+
+/// Where a layer's coverage comes from (ADR-0008): how much of the frame it
+/// applies to, 0 to 1 per pixel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Key {
+    /// What suits the blend: Light for Normal, Full for the others.
+    #[default]
+    Auto,
+    /// Its levelled light, through a threshold and a softness.
+    Light,
+    /// The whole frame.
+    Full,
+}
+
+impl Key {
+    pub const ALL: [Key; 3] = [Key::Auto, Key::Light, Key::Full];
+    pub fn name(self) -> &'static str {
+        match self {
+            Key::Auto => "Auto",
+            Key::Light => "Light",
+            Key::Full => "Full",
+        }
+    }
+    pub fn summary(self) -> &'static str {
+        match self {
+            Key::Auto => "What suits the blend: Light for Normal, Full for the others.",
+            Key::Light => "It covers where it is lit, through Threshold and Softness.",
+            Key::Full => "It covers the whole frame, dark parts too.",
+        }
+    }
+}
+
+/// A coverage from light: `threshold` and `softness` are in units of a
+/// levelled layer's lit average (1 = as bright as its lit parts are on
+/// average), so they mean the same on any layer.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LayerKey {
+    pub mode: Key,
+    pub threshold: f32,
+    pub softness: f32,
+}
+
+impl Default for LayerKey {
+    fn default() -> Self {
+        Self { mode: Key::Auto, threshold: 0.0, softness: 1.0 }
+    }
+}
+
+impl LayerKey {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Whether a layer is levelled to the others before it blends (ADR-0008).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Levelling {
+    /// Brought to the common lit brightness, so opacity is the mix.
+    #[default]
+    Auto,
+    /// As the visual draws it, times Brightness: darks stay dark (a matte,
+    /// a multiply).
+    Off,
+}
+
+impl Levelling {
+    fn is_auto(&self) -> bool {
+        *self == Levelling::Auto
+    }
+}
+
+/// How a matte reads the layer it is taken from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MatteMode {
+    /// Shows where that layer is lit.
+    #[default]
+    Light,
+    /// Shows where that layer is dark.
+    InverseLight,
+}
+
+impl MatteMode {
+    pub const ALL: [MatteMode; 2] = [MatteMode::Light, MatteMode::InverseLight];
+    pub fn name(self) -> &'static str {
+        match self {
+            MatteMode::Light => "Light",
+            MatteMode::InverseLight => "Inverse light",
+        }
+    }
+}
+
+/// A layer shown only through another layer's light, or its dark (ADR-0008).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Matte {
+    /// The layer it is taken from, counted from 1 as the panel shows them.
+    pub layer: usize,
+    pub mode: MatteMode,
+    /// In units of a levelled layer's lit average, as the Key's.
+    pub threshold: f32,
+    pub softness: f32,
+}
+
+impl Default for Matte {
+    fn default() -> Self {
+        Self { layer: 1, mode: MatteMode::Light, threshold: 0.0, softness: 1.0 }
     }
 }
 
@@ -1379,6 +1538,17 @@ pub struct Layer {
     pub brightness: f32,
     /// How this layer meets the ones below it (layer 1 is on top).
     pub blend: Blend,
+    /// Where its coverage comes from (ADR-0008).
+    #[serde(skip_serializing_if = "LayerKey::is_default")]
+    pub key: LayerKey,
+    #[serde(skip_serializing_if = "Levelling::is_auto")]
+    pub levelling: Levelling,
+    /// Shown only through another layer's light (ADR-0008).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matte: Option<Matte>,
+    /// Whether it is drawn itself; off for a layer that is only a matte.
+    #[serde(skip_serializing_if = "is_true")]
+    pub show: bool,
     /// How much it moves with the music; none = what its visual suits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub motion: Option<Motion>,
@@ -1405,9 +1575,13 @@ fn is_zero(v: &f32) -> bool {
     *v == 0.0
 }
 
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
 impl Default for Layer {
     fn default() -> Self {
-        Self { visual: "scope".into(), enabled: false, opacity: 1.0, brightness: 0.0, blend: Blend::Add, motion: None, band: AudioBand::default(), tint: LayerTint::default(), palette: PaletteSel::default(), modifiers: Vec::new(), director: EffectsDirector::default(), fold: LegacyFold::default(), params: serde_json::Map::new() }
+        Self { visual: "scope".into(), enabled: false, opacity: 1.0, brightness: 0.0, blend: Blend::Add, key: LayerKey::default(), levelling: Levelling::Auto, matte: None, show: true, motion: None, band: AudioBand::default(), tint: LayerTint::default(), palette: PaletteSel::default(), modifiers: Vec::new(), director: EffectsDirector::default(), fold: LegacyFold::default(), params: serde_json::Map::new() }
     }
 }
 
@@ -1649,6 +1823,16 @@ impl Settings {
         }
         &mut self.layers[i]
     }
+    /// Mattes name layers by number: after layers move, `to(old)` gives
+    /// where layer `old` (0-based) went, or None when it was removed (the
+    /// matte goes with it).
+    pub fn renumber_mattes(&mut self, to: impl Fn(usize) -> Option<usize>) {
+        for l in &mut self.layers {
+            if let Some(m) = l.matte {
+                l.matte = m.layer.checked_sub(1).and_then(&to).map(|k| Matte { layer: k + 1, ..m });
+            }
+        }
+    }
     /// How many layers the scene has (1 to `MAX_LAYERS`); the panel and
     /// the strip show this many.
     pub fn layer_count(&self) -> usize {
@@ -1676,6 +1860,19 @@ impl Settings {
         self.tint = other.tint;
         self.tint_from_art = other.tint_from_art;
         self.scene_name = other.scene_name.clone();
+    }
+}
+
+/// Where position `k` ends up when the layer at `from` moves to `to`.
+pub fn moved_to(k: usize, from: usize, to: usize) -> usize {
+    if k == from {
+        to
+    } else if from < to && k > from && k <= to {
+        k - 1
+    } else if from > to && k >= to && k < from {
+        k + 1
+    } else {
+        k
     }
 }
 

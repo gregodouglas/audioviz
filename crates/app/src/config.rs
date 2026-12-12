@@ -238,6 +238,46 @@ mod tests {
     }
 
     #[test]
+    fn blends_keep_their_numbers_and_over_is_normal() {
+        use crate::settings::Blend;
+        // The compositor reads these numbers; scenes made before keep them.
+        assert_eq!((Blend::Add as u32, Blend::Normal as u32, Blend::Screen as u32, Blend::Multiply as u32), (0, 1, 2, 3));
+        let s = parse(r#"{"layers":[{"visual":"scope","enabled":true,"blend":"over"},{"visual":"scope","blend":"soft_light"}]}"#).unwrap();
+        assert_eq!((s.layers[0].blend, s.layers[1].blend), (Blend::Normal, Blend::SoftLight));
+        assert_eq!(Blend::ALL.len(), 14);
+    }
+
+    #[test]
+    fn mix_fields_round_trip_and_stay_out_at_their_defaults() {
+        use crate::settings::{Key, Layer, Levelling, Matte, MatteMode};
+        let plain = serde_json::to_string(&Layer::new("scope", true, 1.0)).unwrap();
+        for f in ["\"key\"", "\"levelling\"", "\"matte\"", "\"show\""] {
+            assert!(!plain.contains(f), "{f} written at its default");
+        }
+        let mut s = Settings::default();
+        s.layers[1].key.mode = Key::Light;
+        s.layers[1].key.threshold = 1.5;
+        s.layers[1].levelling = Levelling::Off;
+        s.layers[1].matte = Some(Matte { layer: 1, mode: MatteMode::InverseLight, threshold: 2.0, softness: 0.5 });
+        s.layers[0].show = false;
+        assert_eq!(parse(&serde_json::to_string(&s).unwrap()).unwrap(), s);
+    }
+
+    #[test]
+    fn mattes_follow_moves_and_go_with_their_layer() {
+        use crate::settings::{Matte, moved_to};
+        let mut s = Settings::default();
+        s.layers[2].matte = Some(Matte { layer: 1, ..Matte::default() });
+        // Layer 1 moves to the bottom (position 3): the matte follows it.
+        s.renumber_mattes(|k| Some(moved_to(k, 0, 2)));
+        assert_eq!(s.layers[2].matte.map(|m| m.layer), Some(3));
+        assert_eq!((moved_to(1, 0, 2), moved_to(2, 2, 0), moved_to(0, 2, 0)), (0, 0, 1));
+        // Removing the layer it reads takes the matte away.
+        s.renumber_mattes(|k| if k == 2 { None } else { Some(k) });
+        assert!(s.layers[2].matte.is_none());
+    }
+
+    #[test]
     fn current_format_round_trips() {
         let s = Settings::default();
         let text = serde_json::to_string(&s).unwrap();

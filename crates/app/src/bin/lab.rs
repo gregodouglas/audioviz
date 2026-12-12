@@ -30,11 +30,14 @@ audioviz-lab - one visual, still, rendered by the engine (ADR-0003)
 usage: audioviz-lab <visual> [options]
        audioviz-lab --mix <scene> [options]
        audioviz-lab --compare <before dir> <after dir> [tolerance]
+       audioviz-lab --sheet <out.png> <cols> <a.png> <b.png> ...
 
   --compare           compare two folders of lab PNGs by name (as
                       scripts/mix-all.sh writes them): the mean absolute
                       difference (0..255) and the worst pixel of each;
                       exits 1 when a mean is over the tolerance (0.5)
+  --sheet             PNGs in a contact sheet, <cols> across, each labelled
+                      with its file name
 
   --mix <scene>       every layer of a factory scene, through the real
                       compositor (blends, levelling, effects, shared
@@ -401,8 +404,9 @@ fn scene_settings(name: &str) -> anyhow::Result<Settings> {
 /// has one of that name, else a param of the layer's visual.
 fn mix_settings(a: &Args, name: &str) -> anyhow::Result<Settings> {
     let mut s = scene_settings(name)?;
+    // A default layer's keys, and the fields it leaves out while they are default.
     let fields: Vec<String> = match serde_json::to_value(Layer::default())? {
-        serde_json::Value::Object(o) => o.keys().cloned().chain(["brightness".to_string(), "motion".to_string()]).collect(),
+        serde_json::Value::Object(o) => o.keys().cloned().chain(["brightness", "motion", "key", "levelling", "matte", "show"].map(String::from)).collect(),
         _ => Vec::new(),
     };
     for (k, v) in &a.sets {
@@ -654,6 +658,19 @@ fn main() -> anyhow::Result<()> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv.first().map(String::as_str) == Some("--compare") {
         return compare(&argv[1..]);
+    }
+    if argv.first().map(String::as_str) == Some("--sheet") {
+        let [out, cols, files @ ..] = &argv[1..] else { bail!("--sheet <out.png> <cols> <png>...") };
+        let tiles: Vec<(String, image::RgbaImage)> = files.iter().map(|f| {
+            let label = std::path::Path::new(f).file_stem().map_or(f.clone(), |s| s.to_string_lossy().replace("_front_all", ""));
+            image::open(f).map(|i| (label, i.to_rgba8())).with_context(|| format!("read {f}"))
+        }).collect::<anyhow::Result<_>>()?;
+        if tiles.is_empty() {
+            bail!("--sheet: no pictures");
+        }
+        contact_sheet(&tiles, cols.parse()?).save(out)?;
+        println!("{out}");
+        return Ok(());
     }
     let Some(a) = parse_args()? else { return Ok(()) };
     set_env(&a);

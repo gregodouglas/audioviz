@@ -13,9 +13,9 @@ use crate::scene::Scene;
 use crate::preset_store::PresetDef;
 use crate::scene_store::SceneDef;
 use crate::color;
-use crate::settings::{AudioBand, AudioSourceKind, Blend, Motion, ChromaSplit, DirectorMode, Edge, EdgeColour, Feedback, Fold, FoldMode, Fractal, FractalMode, Grade, Halftone, HalftoneShape, Lines, Mirror, MirrorSide, Warp, LayerTab, Look, Luminescence, MAX_LAYERS, MAX_MODS, Mask, MaskShape, Modifier, PaletteSel, Polar, PostSettings, Ripple, Section, Settings, Space, TintMode, Glow, Vignette, Colorify};
+use crate::settings::{AudioBand, AudioSourceKind, Blend, Key, Levelling, Matte, MatteMode, Motion, ChromaSplit, DirectorMode, Edge, EdgeColour, Feedback, Fold, FoldMode, Fractal, FractalMode, Grade, Halftone, HalftoneShape, Lines, Mirror, MirrorSide, Warp, LayerTab, Look, Luminescence, MAX_LAYERS, MAX_MODS, Mask, MaskShape, Modifier, PaletteSel, Polar, PostSettings, Ripple, Section, Settings, Space, TintMode, Glow, Vignette, Colorify};
 use crate::theme::{self, ACCENT, BAR_H, ERROR, HAIRLINE, PANEL_W, RAIL_W, TEXT, TEXT_2, TEXT_3, WARN as WARN_C};
-use crate::widgets::{self, blend_icon, chip, chip_width, dropdown, dropdown_help, dropdown_marked, ghost_button, group, group_help, hint, icon_choice, inspector_header, motion_icon, section_header, segmented, slider_def, slider_row, small_caps, small_caps_help, toggle_row};
+use crate::widgets::{self, chip, chip_width, dropdown, dropdown_help, dropdown_marked, ghost_button, group, group_help, hint, icon_choice, inspector_header, motion_icon, section_header, segmented, slider_def, slider_row, small_caps, small_caps_help, toggle_row};
 
 const NOTE_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
@@ -1355,6 +1355,8 @@ fn visual_tab(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelState
 /// reacts to, its palette and its brightness.
 fn layer_block(ui: &mut egui::Ui, settings: &mut Settings, stats: &Stats, editing: usize) {
     let shared = settings.space == Space::Shared;
+    // The other layers, for the matte list: (index, "2 · Ribbons").
+    let others: Vec<(usize, String)> = (0..settings.layer_count()).filter(|&i| i != editing).map(|i| (i, format!("{} · {}", i + 1, crate::visuals::short(&settings.layer(i).visual)))).collect();
     let cost = stats.gpu.part(crate::gpu_timer::Part::Visual(editing as u8)).map(|t| format!(" {} of GPU a frame; the whole layer {}.", ms(t), ms(stats.gpu.layer(editing)))).unwrap_or_default();
     let l = settings.layer_mut(editing);
     // Folders added while running show up without a restart.
@@ -1375,14 +1377,49 @@ fn layer_block(ui: &mut egui::Ui, settings: &mut Settings, stats: &Stats, editin
             l.modifiers.insert(0, Modifier::Fold(Default::default()));
         }
     }
-    // Blend: four icons, a tooltip each. In a shared space it does not apply.
+    // How it meets the layers below (ADR-0008): blend, key, matte,
+    // levelling, show. The mixer of increment 3 gives these a proper home.
     let in_space = shared && crate::shader_visual::can_join_space(&l.visual);
-    let tips: Vec<String> = Blend::ALL.iter().map(|b| format!("{}: {}", b.name(), b.summary())).collect();
-    let tips: Vec<&str> = tips.iter().map(String::as_str).collect();
-    let why = in_space.then_some("In the shared space the layers' light joins as one picture, so blend does not apply; Brightness balances it against the others.");
-    if let Some(i) = icon_choice(ui, "Blend", &tips, Blend::ALL.iter().position(|b| *b == l.blend).unwrap_or(0), None, why, blend_icon) {
+    if in_space {
+        hint(ui, "In the shared space the layers' light joins as one picture: the space blends by its top layer's Blend, Key and Matte. Brightness balances this layer against the others.");
+    }
+    let names: Vec<String> = Blend::ALL.iter().map(|b| format!("{} · {}", b.group(), b.name())).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    if let Some(i) = dropdown_help(ui, "Blend", &names, Blend::ALL.iter().position(|b| *b == l.blend), |i| Some(Blend::ALL[i].summary())) {
         l.blend = Blend::ALL[i];
     }
+    let auto = l.blend.auto_key();
+    let keys: Vec<String> = Key::ALL.iter().map(|k| if *k == Key::Auto { format!("Auto ({})", auto.name()) } else { k.name().to_string() }).collect();
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    if let Some(i) = dropdown_help(ui, "Key", &keys, Key::ALL.iter().position(|k| *k == l.key.mode), |i| Some(Key::ALL[i].summary())) {
+        l.key.mode = Key::ALL[i];
+    }
+    if (if l.key.mode == Key::Auto { auto } else { l.key.mode }) == Key::Light {
+        slider_def(ui, "Threshold", &mut l.key.threshold, Some(0.0), 0.0..=4.0, |v| format!("{v:.2}"), false).on_hover_text("How bright it must be to cover, in its lit average: 1 covers from as bright as its lit parts are on average.");
+        slider_def(ui, "Softness", &mut l.key.softness, Some(1.0), 0.05..=4.0, |v| format!("{v:.2}"), false).on_hover_text("How gradually it goes from showing through to covering.");
+    }
+    let mut items: Vec<&str> = vec!["None"];
+    items.extend(others.iter().map(|(_, n)| n.as_str()));
+    let sel = match l.matte {
+        None => Some(0),
+        Some(m) => others.iter().position(|(i, _)| *i + 1 == m.layer).map(|p| p + 1),
+    };
+    if let Some(i) = dropdown_help(ui, "Matte", &items, sel, |i| Some(if i == 0 { "Shown everywhere.".to_string() } else { "Shown only through that layer's light (or its dark, inverted).".to_string() })) {
+        l.matte = if i == 0 { None } else { Some(Matte { layer: others[i - 1].0 + 1, ..l.matte.unwrap_or_default() }) };
+    }
+    if let Some(m) = l.matte.as_mut() {
+        let modes: Vec<&str> = MatteMode::ALL.iter().map(|m| m.name()).collect();
+        if let Some(i) = dropdown(ui, "Matte by", &modes, MatteMode::ALL.iter().position(|x| *x == m.mode)) {
+            m.mode = MatteMode::ALL[i];
+        }
+        slider_def(ui, "Matte threshold", &mut m.threshold, Some(0.0), 0.0..=4.0, |v| format!("{v:.2}"), false).on_hover_text("How bright that layer must be to let this one through, in its lit average.");
+        slider_def(ui, "Matte softness", &mut m.softness, Some(1.0), 0.05..=4.0, |v| format!("{v:.2}"), false);
+    }
+    let mut levelled = l.levelling == Levelling::Auto;
+    if toggle_row(ui, "Levelled", &mut levelled).on_hover_text("Brought to the same brightness as the other layers, so opacity is the mix. Off: as the visual draws it, darks stay dark (good for a matte or a multiply).").changed() {
+        l.levelling = if levelled { Levelling::Auto } else { Levelling::Off };
+    }
+    toggle_row(ui, "Show", &mut l.show).on_hover_text("Off draws nothing of this layer itself, while another layer can still use it as a matte.");
     // Motion: four icons, the dot under the one the visual suits; choosing
     // that one again leaves the layer following the visual.
     let suits = crate::shader_visual::default_motion(&l.visual);

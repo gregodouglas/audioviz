@@ -23,7 +23,7 @@ use crate::preset_store::{self, PresetDef};
 use crate::scene_store::{self, SceneDef};
 /// Most waveform samples kept for one frame.
 const MAX_POINTS: usize = 32_768;
-use crate::settings::{AudioSourceKind, Layer, LayerTab, MAX_LAYERS, Section, Settings};
+use crate::settings::{AudioSourceKind, Layer, LayerTab, MAX_LAYERS, Section, Settings, moved_to};
 use crate::shaders::ShaderSet;
 use crate::strip::Strip;
 use crate::theme::{self, PANEL_W, STRIP_H};
@@ -561,16 +561,8 @@ impl Running {
         let l = self.settings.layers.remove(from);
         self.settings.layers.insert(to, l);
         self.director.move_layer(from, to);
-        let e = self.settings.editing;
-        self.settings.editing = if e == from {
-            to
-        } else if from < to && e > from && e <= to {
-            e - 1
-        } else if from > to && e >= to && e < from {
-            e + 1
-        } else {
-            e
-        };
+        self.settings.editing = moved_to(self.settings.editing, from, to);
+        self.settings.renumber_mattes(|k| Some(moved_to(k, from, to)));
     }
 
     fn select_layer(&mut self, i: usize) {
@@ -599,6 +591,8 @@ impl Running {
         }
         self.director.move_layer(i, MAX_LAYERS - 1);
         self.settings.layers.remove(i);
+        // A matte from the removed layer goes with it.
+        self.settings.renumber_mattes(|k| if k == i { None } else if k > i { Some(k - 1) } else { Some(k) });
         let e = self.settings.editing;
         self.settings.editing = if e > i { e - 1 } else { e.min(n - 2) };
         self.settings.solo = match self.settings.solo {

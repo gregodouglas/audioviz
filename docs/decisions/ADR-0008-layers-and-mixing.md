@@ -1,6 +1,6 @@
 # ADR-0008 — Layers and mixing: coverage, blends, mattes, a mix that moves, a mixer
 
-- **Status:** Accepted 2026-12-11 (Greg: "go ahead"). Increment 1 done in 0.4.80. Proposed the same day (Greg: "improve the layering and layer blends ... we can get really good mixed visuals this way, but I think the layers have been built in a way that limits them and the actual interface can be improved in regards to controls and dials". All four limits below bother him; full ADR in increments; raise the cap to 6 or more).
+- **Status:** Accepted 2026-12-11 (Greg: "go ahead"). Increment 1 done in 0.4.80; increment 2 (the compositor, without the Drawn key) in 0.4.81. Proposed the same day (Greg: "improve the layering and layer blends ... we can get really good mixed visuals this way, but I think the layers have been built in a way that limits them and the actual interface can be improved in regards to controls and dials". All four limits below bother him; full ADR in increments; raise the cap to 6 or more).
 - **Context:** A scene is up to three layers (`MAX_LAYERS = 3`). Each is drawn, levelled to one brightness, put through its effects and blended onto the ones below (`layer_blend.wgsl`). What limits the mixes:
   1. **No coverage.** Visuals write light only: `shade` returns alpha 1, and the layer's alpha is thrown away at the blend. *Over* fakes coverage from brightness, so nothing dark can block what is below it, and there are no cutouts or silhouettes.
   2. **Four blends, one used.** Add, Over, Screen, Multiply. Every one of the 127 layers in the 43 factory scenes is Add, so every mix is light piled on light.
@@ -18,11 +18,12 @@
 
 The compositor gets, per layer, a **coverage** (0 to 1) beside its light. Its source, per layer, the **Key**:
 
-- **Light** (the default): coverage from the layer's levelled brightness through a threshold and a softness, so it means the same on any layer. Computed at the composite from the finished picture, so effects that move pixels (fold, mirror, kaleidoscope) move it with them.
+- **Auto** (the default): Light for Normal, Full for every other mode (a Multiply or a Difference keyed by its own light would do nothing where it is dark, which is where it should act). *Added in increment 2.*
+- **Light**: coverage from the layer's levelled brightness through a threshold and a softness, in units of a levelled layer's lit average (`LIT_TARGET`, 0.06), so it means the same on any layer: threshold 0 and softness 1 cover fully from the lit average up. Computed at the composite from the finished picture, so effects that move pixels (fold, mirror, kaleidoscope) move it with them.
 - **Drawn**: the visual's own alpha, for visuals that say they cover (`"covers": true`, mesh `paint` alpha, a new `write_coverage(a)` in `shade`). This needs the effects chain to carry alpha; effects that cannot keep it fall back to Light. Second step of increment 2.
 - **Full**: the whole frame covers (a background, a picture).
 
-Add ignores coverage, so every scene today looks as it does.
+Add's Auto key is Full, so every scene today looks as it does.
 
 ### 2. Blend modes, grouped
 
@@ -35,7 +36,7 @@ Add ignores coverage, so every scene today looks as it does.
 | Invert | Difference, Exclusion, Subtract |
 | Colour | Hue, Colour, Luminosity |
 
-The composite is HDR and levelled. Modes defined on 0 to 1 (Overlay, Soft light, Difference, Exclusion and the Colour group) work through a reversible curve, `x / (1 + x)` and back, so they behave the same at any exposure and never clip. Each mode keeps a one-line tooltip. *Over* becomes Normal with the Light key, which is what it did.
+Fourteen modes. The composite is HDR and levelled, its lit parts near 0.06. Modes defined on 0 to 1 (Overlay, Soft light, Difference, Exclusion and the Colour group) work through a reversible curve, `x / (x + R)` and back with R = 0.12, so a levelled layer's lit average sits at a third: they behave the same at any exposure and never clip. Lighten, Darken and Subtract work on the light directly. Normal premultiplies: what is below is hidden by the coverage, and the layer's light goes on top. Add, Screen and Multiply keep their old arithmetic exactly when the coverage and matte are 1, so old scenes keep their pixels. Each mode keeps a one-line tooltip. *Over* loads as Normal (`"over"` is an alias); it covered by its absolute brightness, so at the levelled 0.06 it hardly covered at all, and Normal's Light key now covers from the lit average.
 
 ### 3. Opacity is the mix; Brightness is the gain
 
@@ -43,7 +44,7 @@ The composite is HDR and levelled. Modes defined on 0 to 1 (Overlay, Soft light,
 
 ### 4. Mattes
 
-A layer may take a **Matte** from another layer, by number: its coverage is multiplied by the matte's **Light**, **Inverse light**, **Coverage** or **Inverse coverage**, with a threshold and softness. The matte layer's **Show** toggle says whether it is also drawn itself (off is the usual track matte). A layer may be a matte to more than one layer; cycles are refused in the picker. The matte reads the matte layer's picture after its effects, before its blend.
+A layer may take a **Matte** from another layer, by number: what it adds (its light and its coverage) is multiplied by the matte's **Light** or **Inverse light**, with a threshold and softness in the Key's units; **Coverage** and **Inverse coverage** come with the Drawn key. The matte layer's **Show** toggle says whether it is also drawn itself (off is the usual track matte). A layer may be a matte to more than one layer. Every entry's picture is rendered before any blends (two phases a frame), so a matte reads the matte layer's picture after its effects and before its blend wherever it sits in the stack, and two layers matting each other is fine: there is no cycle to refuse. A matte eases in with its layer's fade (the fade's progress, not its opacity); a matte from a layer that is not drawn does nothing; a member of a shared space is matted by the space's picture. Moving a layer renumbers the mattes that name it, and removing one removes them.
 
 ### 5. Levelling per layer
 
@@ -85,7 +86,7 @@ The Layers section becomes a **mixer**:
 Each ends in a commit, a log entry in `docs/phase6-ui.md` and this ADR's status.
 
 1. **Ground work:** the lab's `--mix`; slots allocated on use; `MAX_LAYERS` 8; Opacity and Brightness split, with migration. Every factory scene renders the same as before (lab sheets of all 43, before and after).
-2. **Compositor:** coverage (Light and Full keys), the blend modes, Levelling Off, mattes. Then the Drawn key.
+2. **Compositor:** coverage (Light and Full keys), the blend modes, Levelling Off, mattes. *Done in 0.4.81, with the meter made parallel (levelling was 0.34 ms a layer, now about 0.15).* Then the Drawn key.
 3. **The mixer and the Mix tab**, with the dial widget.
 4. **The mix moves:** layer links, Swap.
 5. **Transforms.**

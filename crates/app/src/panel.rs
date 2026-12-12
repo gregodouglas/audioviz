@@ -113,6 +113,9 @@ pub struct Actions {
     pub select_layer: Option<usize>,
     /// Drag-reorder: move layer `.0` to position `.1`.
     pub move_layer: Option<(usize, usize)>,
+    /// A new layer under the others (ADR-0008: up to `MAX_LAYERS`).
+    pub add_layer: bool,
+    pub remove_layer: Option<usize>,
     /// (layer, from, to): a modifier was dragged within its chain.
     pub move_modifier: Option<(usize, usize, usize)>,
     /// (layer, index): a modifier was removed.
@@ -248,7 +251,7 @@ pub fn draw(ctx: &egui::Context, settings: &mut Settings, state: &mut PanelState
         let fy = rect.max.y - 44.0;
         p.hline((rect.min.x + RAIL_W + 20.0)..=(rect.max.x - 20.0), fy, egui::Stroke::new(1.0, HAIRLINE));
         p.text(pos2(rect.min.x + RAIL_W + 20.0, fy + 14.0), Align2::LEFT_CENTER, "H Hide all   N Now playing   ? Keys", theme::mono(10.5), TEXT_3);
-        p.text(pos2(rect.min.x + RAIL_W + 20.0, fy + 30.0), Align2::LEFT_CENTER, "1-3 Layer   Space Scene", theme::mono(10.5), TEXT_3);
+        p.text(pos2(rect.min.x + RAIL_W + 20.0, fy + 30.0), Align2::LEFT_CENTER, "1-8 Layer   Space Scene", theme::mono(10.5), TEXT_3);
         p.text(pos2(rect.max.x - 20.0, fy + 30.0), Align2::RIGHT_CENTER, crate::VERSION, theme::mono(10.0), TEXT_3);
         let sc = ui.interact(Rect::from_min_size(pos2(rect.min.x + RAIL_W + 20.0, fy + 6.0), vec2(220.0, 16.0)), egui::Id::unique("footer-shortcuts"), Sense::click());
         if sc.clicked() {
@@ -314,15 +317,18 @@ fn now_showing(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelStat
                 ui.label(egui::RichText::new(if saved.is_none() { "not saved" } else { "• changed" }).size(11.5).color(WARN_C));
             }
         });
-        // One chip per layer slot in its hue; a dash for a slot that is off.
-        ui.horizontal(|ui| {
-            for i in 0..MAX_LAYERS {
+        // One chip per layer that is on, in its hue (wrapping, so eight never
+        // widen the panel); a dash when none is.
+        ui.horizontal_wrapped(|ui| {
+            let on: Vec<usize> = (0..settings.layer_count()).filter(|&i| { let l = settings.layer(i); l.enabled && l.opacity > 0.0 }).collect();
+            if on.is_empty() {
+                ui.label(egui::RichText::new("—").size(11.5).color(TEXT_3));
+            }
+            for i in on {
                 let l = settings.layer(i);
-                let on = l.enabled && l.opacity > 0.0;
-                let text = if on { crate::visuals::short(&l.visual).to_string() } else { "—".into() };
-                let g = ui.painter().layout_no_wrap(text, theme::sans(11.5), if on { TEXT } else { TEXT_3 });
+                let g = ui.painter().layout_no_wrap(crate::visuals::short(&l.visual).to_string(), theme::sans(11.5), TEXT);
                 let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 10.0, 18.0), Sense::hover());
-                ui.painter().rect_filled(Rect::from_min_size(r.min + vec2(0.0, 2.0), vec2(3.0, 14.0)), 1.0, if on { theme::layer_hue(i) } else { TEXT_3 });
+                ui.painter().rect_filled(Rect::from_min_size(r.min + vec2(0.0, 2.0), vec2(3.0, 14.0)), 1.0, theme::layer_hue(i));
                 ui.painter().galley(pos2(r.min.x + 7.0, r.center().y - g.size().y * 0.5), g, TEXT);
             }
         });
@@ -1054,7 +1060,7 @@ fn layers_section(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelS
         a.hide_ui = true;
     }
     ui.add_space(4.0);
-    let editing = settings.editing.min(MAX_LAYERS - 1);
+    let editing = settings.editing.min(settings.layer_count() - 1);
     if state.mod_layer != editing {
         state.mod_layer = editing;
         state.mod_open = false;
@@ -1110,7 +1116,8 @@ fn layers_section(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelS
 /// opacity and order buttons; the modifier chain as chips under it.
 fn stack(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelState, a: &mut Actions, editing: usize) {
     let dragging = egui::DragAndDrop::has_payload_of_type::<usize>(ui.ctx());
-    for i in 0..MAX_LAYERS {
+    let count = settings.layer_count();
+    for i in 0..count {
         let focused = i == editing;
         let hue = theme::layer_hue(i);
         let top = ui.cursor().top();
@@ -1134,8 +1141,17 @@ fn stack(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelState, a: 
                 let l = settings.layer_mut(i);
                 mini_switch(ui, &mut l.enabled);
                 let label = egui::RichText::new(format!("{}  {}", i + 1, crate::visuals::short(&l.visual))).font(if focused { theme::bold(12.5) } else { theme::sans(12.5) }).color(if focused { TEXT } else { TEXT_2 });
-                if ui.add(egui::Button::new(label).frame(false)).clicked() {
+                let r = ui.add(egui::Button::new(label).frame(false)).on_hover_text(if count > 1 { "Click to edit this layer; right-click to remove it" } else { "Click to edit this layer" });
+                if r.clicked() {
                     a.select_layer = Some(i);
+                }
+                if count > 1 {
+                    r.context_menu(|ui| {
+                        if ui.button("Remove layer").clicked() {
+                            a.remove_layer = Some(i);
+                            ui.close();
+                        }
+                    });
                 }
                 if l.band.enabled {
                     chip(ui, &l.band.label(), TEXT_2, false);
@@ -1144,7 +1160,7 @@ fn stack(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelState, a: 
             let solo = settings.solo == Some(i);
             let mut solo_click = false;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if arrow_button(ui, false, i + 1 < MAX_LAYERS) {
+                if arrow_button(ui, false, i + 1 < count) {
                     a.move_layer = Some((i, i + 1));
                 }
                 if arrow_button(ui, true, i > 0) {
@@ -1158,7 +1174,7 @@ fn stack(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelState, a: 
                     ui.spacing_mut().interact_size.y = 16.0;
                     ui.label(egui::RichText::new(format!("{:.2}", l.opacity)).font(theme::mono(10.5)).color(TEXT_2));
                     ui.spacing_mut().slider_width = 56.0;
-                    ui.add(egui::Slider::new(&mut l.opacity, 0.0..=2.0).show_value(false)).on_hover_text("Opacity: this layer's share of the mix");
+                    ui.add(egui::Slider::new(&mut l.opacity, 0.0..=1.0).show_value(false)).on_hover_text("Opacity: how much of this layer goes into the mix. Brightness, under the visual, is its gain");
                 }
                 if chip(ui, "S", if solo { WARN_C } else { TEXT_3 }, true).on_hover_text("Solo: show only this layer while tuning").clicked() {
                     solo_click = true;
@@ -1221,6 +1237,14 @@ fn stack(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelState, a: 
             }
         }
         ui.add_space(2.0);
+    }
+    if count < MAX_LAYERS {
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            if ui.add(egui::Button::new(egui::RichText::new("+ Add layer").size(11.5).color(TEXT_2)).frame(false)).on_hover_text(format!("A new layer under the others; up to {MAX_LAYERS}. Each layer that is on costs its visual's GPU time")).clicked() {
+                a.add_layer = true;
+            }
+        });
     }
     if settings.solo.is_some() {
         ui.horizontal(|ui| {
@@ -1721,7 +1745,7 @@ fn performance_section(ui: &mut egui::Ui, settings: &Settings, stats: &Stats) {
     ui.add_space(8.0);
     small_caps(ui, "Where the GPU time goes");
     let total = g.frame_ms.max(1e-3);
-    for i in 0..MAX_LAYERS {
+    for i in 0..settings.layer_count() {
         let t = g.layer(i);
         if t <= 0.0 {
             continue;

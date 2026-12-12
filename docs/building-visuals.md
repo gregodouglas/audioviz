@@ -579,7 +579,7 @@ What a frame costs (release build, RTX 2070 Super, 2560x1440):
 | Jellyfish (6 moon jellies: two skins with painted anatomy, 960 fringe tentacles, V-section arms; 12 large ones) | 0.50 (0.89) |
 | Black hole (a ray march per pixel) | ~4 |
 
-The frame you have: 4.2 ms at 240 Hz, 6.9 at 144, 16.7 at 60, for everything: three layers, their effects, the Picture and the panel. The app's own goal is that a full scene runs on one ordinary PC. So **aim for 1 ms or less for a visual at 2560x1440**, treat 2 ms as heavy, and leave 3.5 ms to the two built-ins that earn it. Costs scale with pixels: double them for 4K.
+The frame you have: 4.2 ms at 240 Hz, 6.9 at 144, 16.7 at 60, for everything: every layer that is on, their effects, the Picture and the panel. The app's own goal is that a full scene runs on one ordinary PC. So **aim for 1 ms or less for a visual at 2560x1440**, treat 2 ms as heavy, and leave 3.5 ms to the two built-ins that earn it. Costs scale with pixels: double them for 4K.
 
 **The loop-per-pixel trap.** Eclipse loops over its dots in every pixel: at 16 dots it costs 0.69 ms, at 64 it costs 2.7. A loop's cost is pixels × iterations × the work inside, and the work inside usually includes an `exp` or a `pow`. Ways out, from cheapest:
 

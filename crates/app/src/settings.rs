@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const MAX_LAYERS: usize = 3;
+pub const MAX_LAYERS: usize = 8;
 
 /// Mirror geometry of a kaleidoscope fold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1369,7 +1369,9 @@ pub struct Layer {
     /// Registry id of the visual (`visuals::get`), e.g. "scope".
     pub visual: String,
     pub enabled: bool,
-    /// 0 = off, 1 = as rendered, up to 2 = boosted.
+    /// How much of the layer's blend applies: 0 = none, 1 = all of it
+    /// (ADR-0008). The gain is `brightness`; older files' opacity above 1
+    /// moves there on load.
     pub opacity: f32,
     /// Light after levelling, in stops (0 = as levelled, +1 doubles). In a
     /// shared space, which has one exposure, it balances the layers.
@@ -1417,6 +1419,11 @@ impl Layer {
     /// Bring a loaded layer up to date: the one-build `fold` field becomes the
     /// first modifier; chains are capped.
     pub fn normalize(&mut self) {
+        // ADR-0008: opacity is the mix, 0 to 1; what was above 1 was gain.
+        if self.opacity > 1.0 {
+            self.brightness = (self.brightness + self.opacity.log2()).min(3.0);
+            self.opacity = 1.0;
+        }
         if self.fold.enabled {
             let f = self.fold;
             self.modifiers.insert(0, Modifier::Fold(Fold { enabled: true, mode: f.mode, segments: f.segments, speed: f.speed, zoom: f.zoom, react: f.react, ..Fold::default() }));
@@ -1642,11 +1649,18 @@ impl Settings {
         }
         &mut self.layers[i]
     }
+    /// How many layers the scene has (1 to `MAX_LAYERS`); the panel and
+    /// the strip show this many.
+    pub fn layer_count(&self) -> usize {
+        self.layers.len().clamp(1, MAX_LAYERS)
+    }
     /// Post-load fix-ups for every layer (see `Layer::normalize`).
     pub fn normalize(&mut self) {
+        self.layers.truncate(MAX_LAYERS);
         for l in &mut self.layers {
             l.normalize();
         }
+        self.editing = self.editing.min(self.layer_count() - 1);
     }
     pub fn reset_post(&mut self) {
         self.post = PostSettings::default();
@@ -1656,7 +1670,7 @@ impl Settings {
     /// everything about this machine and window.
     pub fn apply_scene(&mut self, other: &Settings) {
         self.layers = other.layers.clone();
-        self.editing = other.editing.min(MAX_LAYERS - 1);
+        self.editing = other.editing.min(other.layer_count() - 1);
         self.post = other.post;
         self.space = other.space;
         self.tint = other.tint;

@@ -1,6 +1,7 @@
-//! audioviz-lab (ADR-0003): one visual on its own, held still, rendered by
-//! the engine, in a window to turn it round or off-screen into PNGs and a
-//! contact sheet, for design work. It reads the visuals and engine shaders
+//! audioviz-lab (ADR-0003): one visual on its own (or with --mix a whole
+//! scene's layers, ADR-0008), held still, rendered by the engine, in a
+//! window to turn it round or off-screen into PNGs and a contact sheet, for
+//! design work. It reads the visuals and engine shaders
 //! from this checkout, so a shader edit needs no rebuild (the window reloads
 //! on save); time is its own and the music is silence (or a made-up groove,
 //! --groove), so the same arguments
@@ -27,13 +28,29 @@ const HELP: &str = "\
 audioviz-lab - one visual, still, rendered by the engine (ADR-0003)
 
 usage: audioviz-lab <visual> [options]
+       audioviz-lab --mix <scene> [options]
+       audioviz-lab --compare <before dir> <after dir> [tolerance]
 
+  --compare           compare two folders of lab PNGs by name (as
+                      scripts/mix-all.sh writes them): the mean absolute
+                      difference (0..255) and the worst pixel of each;
+                      exits 1 when a mean is over the tolerance (0.5)
+
+  --mix <scene>       every layer of a factory scene, through the real
+                      compositor (blends, levelling, effects, shared
+                      space), as the app shows it: auto exposure and the
+                      scene's bloom unless --exposure or --bloom say
+                      otherwise; one shot (front) unless --shots
   --window            open a window to turn it round (default: write PNGs)
   --scene <name>      start from a factory scene's picture, tint and the
                       visual's layer in it (e.g. --scene Jellyfish)
   --layer <n>         which of the scene's layers (default: the first
                       showing <visual>)
-  --set id=value      a param of the visual (repeatable; e.g. count=1)
+  --set id=value      a param of the visual (repeatable; e.g. count=1);
+                      with --mix, N.id=value for layer N (from 1): a layer
+                      field (2.blend=screen, 3.opacity=0.5) or else a param
+                      of that layer's visual (1.count=2); a layer past
+                      the scene's is added (4.enabled=true 4.visual=spiral)
   --at <seconds>      run this long from the start, then hold (default 4)
   --run <seconds>     after --at, keep time running this long at 60 Hz in
                       the first shot and set, and measure how much each
@@ -63,7 +80,8 @@ usage: audioviz-lab <visual> [options]
   --exposure <x>      a fixed exposure, levelling and auto exposure off
                       (default 1); auto levels it as the app does (a lone
                       object fills the frame, so auto lifts it further)
-  --bloom <x>         the Picture's bloom (default 0: off for design work)
+  --bloom <x>         the Picture's bloom (default 0: off for design work;
+                      with --mix, the scene's)
   --size WxH          default 1600x1000
   --out <dir>         default tmp/lab
   --name <prefix>     file names start with it (default the visual's id)
@@ -82,6 +100,8 @@ visual's files or an engine shader reloads it.
 
 struct Args {
     visual: String,
+    /// A factory scene to render whole (--mix).
+    mix: Option<String>,
     window: bool,
     scene: Option<String>,
     layer: Option<usize>,
@@ -97,7 +117,7 @@ struct Args {
     dx12: bool,
     seed: u64,
     exposure: Option<f32>,
-    bloom: f32,
+    bloom: Option<f32>,
     groove: Option<f32>,
     run: f32,
     palette: Option<String>,
@@ -142,8 +162,9 @@ fn pass_name(p: SpacePass) -> &'static str {
 
 fn parse_args() -> anyhow::Result<Option<Args>> {
     let mut args = std::env::args().skip(1);
-    let mut a = Args { visual: String::new(), window: false, scene: None, layer: None, sets: Vec::new(), at: 4.0, shots: Vec::new(), pan: [0.0, 0.0], passes: vec![SpacePass::All], layers: vec!["all".into()], size: (1600, 1000), out: PathBuf::from("tmp/lab"), name: None, dx12: false, seed: 1, exposure: Some(1.0), bloom: 0.0, groove: None, run: 0.0, palette: None, motion: None };
-    let mut shots = "front,side,below".to_string();
+    let mut a = Args { visual: String::new(), mix: None, window: false, scene: None, layer: None, sets: Vec::new(), at: 4.0, shots: Vec::new(), pan: [0.0, 0.0], passes: vec![SpacePass::All], layers: vec!["all".into()], size: (1600, 1000), out: PathBuf::from("tmp/lab"), name: None, dx12: false, seed: 1, exposure: Some(1.0), bloom: None, groove: None, run: 0.0, palette: None, motion: None };
+    let mut shots: Option<String> = None;
+    let mut exposure_set = false;
     while let Some(arg) = args.next() {
         let mut value = |what: &str| args.next().with_context(|| format!("{arg} needs {what}"));
         match arg.as_str() {
@@ -152,6 +173,7 @@ fn parse_args() -> anyhow::Result<Option<Args>> {
                 return Ok(None);
             }
             "--window" => a.window = true,
+            "--mix" => a.mix = Some(value("a scene name")?),
             "--scene" => a.scene = Some(value("a scene name")?),
             "--layer" => a.layer = Some(value("a layer number")?.parse()?),
             "--set" => {
@@ -160,7 +182,7 @@ fn parse_args() -> anyhow::Result<Option<Args>> {
                 a.sets.push((k.to_string(), serde_json::from_str(v).unwrap_or_else(|_| serde_json::Value::String(v.to_string()))));
             }
             "--at" => a.at = value("seconds")?.parse()?,
-            "--shots" => shots = value("a list of shots")?,
+            "--shots" => shots = Some(value("a list of shots")?),
             "--pan" => {
                 let v = value("x,y")?;
                 let (x, y) = v.split_once(',').context("--pan x,y")?;
@@ -180,8 +202,9 @@ fn parse_args() -> anyhow::Result<Option<Args>> {
             "--exposure" => {
                 let v = value("auto or a number")?;
                 a.exposure = if v == "auto" { None } else { Some(v.parse()?) };
+                exposure_set = true;
             }
-            "--bloom" => a.bloom = value("a number")?.parse()?,
+            "--bloom" => a.bloom = Some(value("a number")?.parse()?),
             "--groove" => a.groove = Some(value("beats a minute")?.parse()?),
             "--run" => a.run = value("seconds")?.parse()?,
             "--palette" => a.palette = Some(value("a palette's name")?),
@@ -193,10 +216,20 @@ fn parse_args() -> anyhow::Result<Option<Args>> {
             other => bail!("unknown option {other} (see --help)"),
         }
     }
-    if a.visual.is_empty() {
+    if a.visual.is_empty() && a.mix.is_none() {
         print!("{HELP}");
         return Ok(None);
     }
+    if a.mix.is_some() {
+        if !a.visual.is_empty() {
+            bail!("--mix renders a scene's own visuals: give no visual");
+        }
+        // As the app shows it: levelled, unless asked for a fixed exposure.
+        if !exposure_set {
+            a.exposure = None;
+        }
+    }
+    let shots = shots.unwrap_or_else(|| if a.mix.is_some() { "front".into() } else { "front,side,below".into() });
     a.shots = shots.split(',').map(|s| shot(s).map(|v| (s.replace(':', "_"), v))).collect::<anyhow::Result<_>>()?;
     Ok(Some(a))
 }
@@ -309,13 +342,14 @@ fn repo() -> PathBuf {
 /// factory scene when asked (its picture, tint and the visual's layer),
 /// with the params from the command line on top.
 fn settings(a: &Args) -> anyhow::Result<Settings> {
+    if let Some(name) = &a.mix {
+        return mix_settings(a, name);
+    }
     let mut s = Settings::default();
     let mut layer = Layer::new(&a.visual, true, 1.0);
     s.post.look = Look::Neon;
     if let Some(name) = &a.scene {
-        let path = repo().join("assets").join("scenes").join(format!("{name}.json"));
-        let text = std::fs::read_to_string(&path).with_context(|| format!("no scene {}", path.display()))?;
-        let scene = audioviz::scene_store::from_text(&text)?;
+        let scene = scene_settings(name)?;
         let i = match a.layer {
             Some(i) => i,
             None => scene.layers.iter().position(|l| l.visual == a.visual).with_context(|| format!("scene {name} has no {} layer", a.visual))?,
@@ -344,7 +378,7 @@ fn settings(a: &Args) -> anyhow::Result<Settings> {
     // Still pictures for design work: no grain, bloom only when asked, a
     // fixed exposure unless asked to level.
     s.post.grain = 0.0;
-    s.post.bloom = a.bloom;
+    s.post.bloom = a.bloom.unwrap_or(0.0);
     if let Some(x) = a.exposure {
         s.post.auto_exposure = false;
         s.post.exposure = x;
@@ -354,6 +388,76 @@ fn settings(a: &Args) -> anyhow::Result<Settings> {
     s.onboarded = true;
     s.normalize();
     Ok(s)
+}
+
+fn scene_settings(name: &str) -> anyhow::Result<Settings> {
+    let path = repo().join("assets").join("scenes").join(format!("{name}.json"));
+    let text = std::fs::read_to_string(&path).with_context(|| format!("no scene {}", path.display()))?;
+    audioviz::scene_store::from_text(&text)
+}
+
+/// A whole scene (--mix): its layers, space, picture and tint as the app
+/// loads them, with `N.id=value` sets on top: a layer field when the layer
+/// has one of that name, else a param of the layer's visual.
+fn mix_settings(a: &Args, name: &str) -> anyhow::Result<Settings> {
+    let mut s = scene_settings(name)?;
+    let fields: Vec<String> = match serde_json::to_value(Layer::default())? {
+        serde_json::Value::Object(o) => o.keys().cloned().chain(["brightness".to_string(), "motion".to_string()]).collect(),
+        _ => Vec::new(),
+    };
+    for (k, v) in &a.sets {
+        let (n, id) = k.split_once('.').with_context(|| format!("--set {k}: with --mix, N.id=value (N the layer, from 1)"))?;
+        let n: usize = n.parse().with_context(|| format!("--set {k}: {n} is not a layer number"))?;
+        if n == 0 || n > audioviz::settings::MAX_LAYERS {
+            bail!("--set {k}: layers are 1 to {}", audioviz::settings::MAX_LAYERS);
+        }
+        // A layer past the scene's: added, off until set on (N.enabled=true).
+        while s.layers.len() < n {
+            s.layers.push(Layer::default());
+        }
+        let layer = &mut s.layers[n - 1];
+        if fields.iter().any(|f| f == id) {
+            let mut obj = serde_json::to_value(&*layer)?;
+            obj.as_object_mut().context("layer")?.insert(id.to_string(), v.clone());
+            *layer = serde_json::from_value(obj).with_context(|| format!("--set {k}: not a value for {id}"))?;
+        } else {
+            let visual = layer.visual.clone();
+            let params = layer.params.entry(visual).or_insert_with(|| serde_json::Value::Object(Default::default()));
+            params.as_object_mut().context("params")?.insert(id.to_string(), v.clone());
+        }
+    }
+    for layer in &mut s.layers {
+        if a.motion.is_some() {
+            layer.motion = a.motion;
+        }
+        if let Some(p) = &a.palette {
+            if p != "none" && audioviz::color::preset(p).is_none() {
+                bail!("no palette {p} (see --help)");
+            }
+            layer.palette.name = p.to_lowercase();
+        }
+    }
+    s.post.grain = 0.0;
+    if let Some(b) = a.bloom {
+        s.post.bloom = b;
+    }
+    if let Some(x) = a.exposure {
+        s.post.auto_exposure = false;
+        s.post.exposure = x;
+    }
+    s.solo = None;
+    s.onboarded = true;
+    s.normalize();
+    Ok(s)
+}
+
+/// What the lab shows, for messages and file names: the visual, or the
+/// scene of a mix.
+fn subject(a: &Args) -> String {
+    match &a.mix {
+        Some(scene) => scene.clone(),
+        None => a.visual.clone(),
+    }
 }
 
 /// The visual's design layers' names (visual.json "layers"; with variants,
@@ -431,12 +535,18 @@ impl Lab {
         Ok(Self { device, queue, shaders, director, post, timer, settings, features: FeatureFrame::default(), time: 0.0, groove: None })
     }
 
-    /// Wait for the visual's build (on the engine's worker); how long it took.
-    fn built(&mut self, visual: &str) -> anyhow::Result<Duration> {
+    /// The slots whose layer is on.
+    fn live(&self) -> Vec<usize> {
+        (0..self.director.layers.len()).filter(|&i| self.settings.layer(i).enabled).collect()
+    }
+
+    /// Wait for every live visual's build (on the engine's worker); how long
+    /// it took.
+    fn built(&mut self, what: &str) -> anyhow::Result<Duration> {
         let start = Instant::now();
-        while !self.director.layers[0].ready() {
+        while !self.live().iter().all(|&i| self.director.layers[i].ready()) {
             if start.elapsed() > Duration::from_secs(120) {
-                bail!("{visual} did not build in 120 s");
+                bail!("{what} did not build in 120 s");
             }
             std::thread::sleep(Duration::from_millis(10));
             self.director.poll(&self.device, &self.shaders, &self.settings);
@@ -444,10 +554,17 @@ impl Lab {
         if let Some(e) = &self.director.last_error {
             bail!("{e}");
         }
-        if let Some(e) = self.director.layers[0].error() {
-            bail!("{visual}: {e}");
+        for i in self.live() {
+            if let Some(e) = self.director.layers[i].error() {
+                bail!("{what}, layer {}: {e}", i + 1);
+            }
         }
         Ok(start.elapsed())
+    }
+
+    /// A build error in any live layer.
+    fn error(&self) -> bool {
+        self.director.last_error.is_some() || self.live().iter().any(|&i| self.director.layers[i].error().is_some())
     }
 
     /// Run to `at` on a 60 Hz clock.
@@ -534,11 +651,15 @@ fn read_back(lab: &mut Lab, view: &wgpu::TextureView, texture: &wgpu::Texture, d
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 fn main() -> anyhow::Result<()> {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.first().map(String::as_str) == Some("--compare") {
+        return compare(&argv[1..]);
+    }
     let Some(a) = parse_args()? else { return Ok(()) };
     set_env(&a);
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"))).init();
     let settings = settings(&a)?;
-    if audioviz::visuals::get(&a.visual).is_none() {
+    if a.mix.is_none() && audioviz::visuals::get(&a.visual).is_none() {
         bail!("no visual \"{}\" in {}", a.visual, repo().join("assets").join("visuals").display());
     }
     if a.window {
@@ -571,11 +692,11 @@ fn shots(a: &Args, settings: Settings) -> anyhow::Result<()> {
     let view = target.create_view(&Default::default());
     let mut lab = Lab::new(device, queue, settings, a.size, FORMAT)?;
     lab.groove = a.groove;
-    let built = lab.built(&a.visual)?;
+    let built = lab.built(&subject(a))?;
     lab.settle(&view, a.at);
     std::fs::create_dir_all(&a.out)?;
-    let name = a.name.clone().unwrap_or_else(|| a.visual.clone());
-    let names = layer_names(&a.visual, &lab.settings);
+    let name = a.name.clone().unwrap_or_else(|| file_name(&subject(a)));
+    let names = if a.mix.is_some() { Vec::new() } else { layer_names(&a.visual, &lab.settings) };
     let sets: Vec<(String, u32)> = a.layers.iter().map(|set| layer_mask(&names, set).map(|m| (set.clone(), m))).collect::<anyhow::Result<_>>()?;
     if a.run > 0.0 {
         return run(a, &mut lab, &view, &target, &name, sets[0].1);
@@ -605,7 +726,7 @@ fn shots(a: &Args, settings: Settings) -> anyhow::Result<()> {
     let cols = if a.shots.len() == 1 { tiles.len().min(4) } else { a.shots.len() };
     contact_sheet(&tiles, cols).save(&sheet)?;
     gpu.sort_by(f32::total_cmp);
-    println!("{}: built in {:.1} s, held at {:.2} s, {} shots, frame {:.2} ms on the GPU, {:.1} s in all", a.visual, built.as_secs_f32(), lab.time, tiles.len(), gpu.get(gpu.len() / 2).copied().unwrap_or(0.0), started.elapsed().as_secs_f32());
+    println!("{}: built in {:.1} s, held at {:.2} s, {} shots, frame {:.2} ms on the GPU, {:.1} s in all", subject(a), built.as_secs_f32(), lab.time, tiles.len(), gpu.get(gpu.len() / 2).copied().unwrap_or(0.0), started.elapsed().as_secs_f32());
     println!("{}", sheet.display());
     Ok(())
 }
@@ -649,7 +770,7 @@ fn run(a: &Args, lab: &mut Lab, view: &wgpu::TextureView, target: &wgpu::Texture
     let mut worst = changes.clone();
     worst.sort_by(|x, y| y.1.total_cmp(&x.1));
     let spikes = changes.iter().filter(|c| c.1 > median * 4.0).count();
-    println!("{}: ran {:.2} s in {sname} from {:.2} s: change per frame median {:.3}, p95 {:.3}, max {:.3} ({:.1}x the median); {} frames over 4x the median", a.visual, a.run, a.at, median, sorted[sorted.len() * 95 / 100], sorted[sorted.len() - 1], sorted[sorted.len() - 1] / median, spikes);
+    println!("{}: ran {:.2} s in {sname} from {:.2} s: change per frame median {:.3}, p95 {:.3}, max {:.3} ({:.1}x the median); {} frames over 4x the median", subject(a), a.run, a.at, median, sorted[sorted.len() * 95 / 100], sorted[sorted.len() - 1], sorted[sorted.len() - 1] / median, spikes);
     let (lo, hi) = light.iter().fold((f32::MAX, 0.0f32), |(lo, hi), &l| (lo.min(l), hi.max(l)));
     println!("light (mean of the frame, 0..255): {:.2} to {:.2}, swinging {:.0}%", lo, hi, (hi - lo) / lo.max(1e-3) * 100.0);
     println!("worst: {}", worst.iter().take(5).map(|(t, c)| format!("{t:.2} s {c:.3}")).collect::<Vec<_>>().join(", "));
@@ -688,7 +809,7 @@ struct View {
 
 impl View {
     fn open(event_loop: &ActiveEventLoop, a: &Args, settings: Settings) -> anyhow::Result<Self> {
-        let window = Arc::new(event_loop.create_window(Window::default_attributes().with_title(format!("audioviz-lab: {}", a.visual)).with_inner_size(winit::dpi::PhysicalSize::new(a.size.0, a.size.1)))?);
+        let window = Arc::new(event_loop.create_window(Window::default_attributes().with_title(format!("audioviz-lab: {}", subject(a))).with_inner_size(winit::dpi::PhysicalSize::new(a.size.0, a.size.1)))?);
         let instance = instance(a);
         let surface = instance.create_surface(window.clone())?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: Some(&surface), ..Default::default() })).context("no GPU adapter")?;
@@ -707,7 +828,7 @@ impl View {
         surface.configure(&device, &config);
         let mut lab = Lab::new(device, queue, settings, (w, h), format)?;
         lab.groove = a.groove;
-        let built = lab.built(&a.visual)?;
+        let built = lab.built(&subject(a))?;
         // Settle off-screen, then show it held.
         let scratch = lab.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("lab settle"),
@@ -720,9 +841,9 @@ impl View {
             view_formats: &[],
         });
         lab.settle(&scratch.create_view(&Default::default()), a.at);
-        println!("{}: built in {:.1} s, held at {:.2} s", a.visual, built.as_secs_f32(), lab.time);
+        println!("{}: built in {:.1} s, held at {:.2} s", subject(a), built.as_secs_f32(), lab.time);
         lab.director.pass = a.passes.first().copied().unwrap_or_default();
-        let names = layer_names(&a.visual, &lab.settings);
+        let names = if a.mix.is_some() { Vec::new() } else { layer_names(&a.visual, &lab.settings) };
         audioviz::shader_visual::show_layers(layer_mask(&names, a.layers.first().map_or("all", String::as_str))?);
         Ok(Self { window, surface, config, lab, cam: [0.0, 0.0, 1.0, a.pan[0], a.pan[1]], drag: None, cursor: (0.0, 0.0), running: false, step: false, save: false, shown: Instant::now(), names, solo: None, without: false })
     }
@@ -761,7 +882,7 @@ impl View {
         if std::mem::take(&mut self.save) && self.config.usage.contains(wgpu::TextureUsages::COPY_SRC) {
             match read_back(&mut self.lab, &view, &frame.texture, dt) {
                 Ok(img) => {
-                    let name = a.name.clone().unwrap_or_else(|| a.visual.clone());
+                    let name = a.name.clone().unwrap_or_else(|| file_name(&subject(a)));
                     let [y, p, z, ..] = self.cam;
                     let layers = self.solo.map_or(String::new(), |i| format!("_{}{}", if self.without { "without-" } else { "" }, self.names.get(i).map_or("layer", String::as_str).to_lowercase().replace(' ', "-")));
                     let file = a.out.join(format!("{name}_{y:.0}_{p:.0}_{z:.2}_{}{layers}.png", pass_name(self.lab.director.pass)));
@@ -782,8 +903,8 @@ impl View {
             self.shown = Instant::now();
             let [y, p, z, ..] = self.cam;
             let state = if self.running { "running" } else { "held" };
-            let error = if self.lab.director.last_error.is_some() || self.lab.director.layers[0].error().is_some() { " | shader error (see the console; showing the last good one)" } else { "" };
-            self.window.set_title(&format!("audioviz-lab: {} | {} | {} | {state} at {:.2} s | yaw {y:.0} pitch {p:.0} zoom {z:.2} | {:.2} ms{error} | drag orbit, right-drag pan, wheel zoom, 1 2 3 pass, Tab layer, X without, A all, Space run, . step, R reset, S save", a.visual, pass_name(self.lab.director.pass), self.layers_label(), self.lab.time, self.lab.timer.frame_ms));
+            let error = if self.lab.error() { " | shader error (see the console; showing the last good one)" } else { "" };
+            self.window.set_title(&format!("audioviz-lab: {} | {} | {} | {state} at {:.2} s | yaw {y:.0} pitch {p:.0} zoom {z:.2} | {:.2} ms{error} | drag orbit, right-drag pan, wheel zoom, 1 2 3 pass, Tab layer, X without, A all, Space run, . step, R reset, S save", subject(a), pass_name(self.lab.director.pass), self.layers_label(), self.lab.time, self.lab.timer.frame_ms));
         }
     }
 }
@@ -876,6 +997,54 @@ impl ApplicationHandler for Viewer {
             v.window.request_redraw();
         }
     }
+}
+
+/// --compare: two folders of PNGs, by name. Exits 1 when any differs by
+/// more than the tolerance (mean absolute difference, 0..255).
+fn compare(args: &[String]) -> anyhow::Result<()> {
+    let (before, after) = match args {
+        [b, a, ..] => (PathBuf::from(b), PathBuf::from(a)),
+        _ => bail!("--compare <before dir> <after dir> [tolerance]"),
+    };
+    let tolerance: f64 = args.get(2).map(|t| t.parse()).transpose()?.unwrap_or(0.5);
+    let mut names: Vec<String> = std::fs::read_dir(&before)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".png") && !n.ends_with("_sheet.png")).collect();
+    names.sort();
+    let mut bad = 0;
+    for name in &names {
+        let q = after.join(name);
+        if !q.exists() {
+            println!("{name:40} missing in {}", after.display());
+            bad += 1;
+            continue;
+        }
+        let x = image::open(before.join(name))?.to_rgb8();
+        let y = image::open(&q)?.to_rgb8();
+        if x.dimensions() != y.dimensions() {
+            println!("{name:40} sizes differ");
+            bad += 1;
+            continue;
+        }
+        let (mut sum, mut worst) = (0u64, 0u8);
+        for (p, q) in x.as_raw().iter().zip(y.as_raw()) {
+            let d = p.abs_diff(*q);
+            sum += d as u64;
+            worst = worst.max(d);
+        }
+        let mean = sum as f64 / x.as_raw().len() as f64;
+        let over = mean > tolerance;
+        bad += over as usize;
+        println!("{name:40} mean {mean:7.3}  worst {worst:3}{}", if over { "  <-- differs" } else { "" });
+    }
+    println!("{} pictures, {bad} over {tolerance}", names.len());
+    if bad > 0 {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// A scene's name as a file name: lower case, spaces as dashes.
+fn file_name(s: &str) -> String {
+    s.to_lowercase().replace(' ', "-")
 }
 
 // ---------------------------------------------------------------- the sheet

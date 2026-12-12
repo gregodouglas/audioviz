@@ -410,6 +410,9 @@ struct Slot {
     /// when it came, used once it is.
     held: Option<(f32, f32)>,
     fx: FxState,
+    /// Nothing uses it (ADR-0008): its textures are a few pixels and it is
+    /// not resized; it wakes with a new slot.
+    dormant: bool,
 }
 
 impl Slot {
@@ -424,10 +427,21 @@ impl Slot {
             fade: Fade::at(level),
             held: None,
             fx: FxState::default(),
+            dormant: false,
         }
     }
 
+    /// A slot nothing uses: the same parts, a few pixels in size.
+    fn dormant(device: &wgpu::Device, i: usize, layer: &Layer) -> Self {
+        let mut s = Self::new(device, i, 8, 8, layer, 0.0);
+        s.dormant = true;
+        s
+    }
+
     fn resize(&mut self, device: &wgpu::Device, i: usize, width: u32, height: u32) {
+        if self.dormant {
+            return;
+        }
         self.meter.down = hdr_texture(device, &format!("layer {i} down"), width / 8, height / 8);
         self.chain.resize(device, i, width, height);
     }
@@ -550,6 +564,8 @@ pub struct Director {
     outgoing: Vec<Option<Outgoing>>,
     /// Last frame's layer settings, frozen for a visual on its way out.
     last_layers: Vec<Layer>,
+    /// Since when each slot has been unused (off, out of focus, faded).
+    off_since: Vec<Option<Instant>>,
     pipes: Pipes,
     one_buf: wgpu::Buffer,
     composite: wgpu::TextureView,
@@ -605,9 +621,23 @@ fn target_of(settings: &Settings, i: usize) -> f32 {
     if l.enabled && !settings.solo.is_some_and(|k| k != i) { l.opacity.max(0.0) } else { 0.0 }
 }
 
-/// Bottom slots lead a staggered fade; slot 1 (on top) comes last.
-fn stagger_delay(stagger: f32, i: usize) -> f32 {
-    stagger * (MAX_LAYERS - 1 - i) as f32
+/// Bottom layers lead a staggered fade and layer 1 (on top) comes last:
+/// per slot, how many layers in use (on, or with a visual fading out) sit
+/// below it, so the stagger counts layers, not slots (ADR-0008).
+fn stagger_ranks(settings: &Settings, outgoing: &[Option<Outgoing>]) -> Vec<f32> {
+    let used: Vec<bool> = (0..MAX_LAYERS).map(|j| settings.layer(j).enabled || outgoing.get(j).is_some_and(Option::is_some)).collect();
+    (0..MAX_LAYERS).map(|i| used[i + 1..].iter().filter(|u| **u).count() as f32).collect()
+}
+
+/// A slot's id while it is dormant.
+const DORMANT: &str = "";
+/// How long a slot stays built after its layer went off and faded out.
+const DORMANT_AFTER_S: f32 = 3.0;
+
+/// Whether the settings want slot `i` built: its layer is on, or in focus
+/// (the panel draws its controls from the visual).
+fn wanted(settings: &Settings, i: usize) -> bool {
+    settings.layer(i).enabled || settings.editing == i
 }
 
 fn energy_of(f: &FeatureFrame) -> f32 {
@@ -817,11 +847,20 @@ impl Director {
         let mix_layout = scene::tex_layout(device, "mix", 1);
         let mix_pipeline = build_mix(device, shaders, &mix_layout)?;
         let one_buf = scene::uniform_buffer(device, "layer one", std::mem::size_of::<LayerParams>() as u64);
-        let mut layers = Vec::new();
+        let mut layers: Vec<Box<dyn Scene>> = Vec::new();
         let mut slots = Vec::new();
+        let mut ids = Vec::new();
         for i in 0..MAX_LAYERS {
-            layers.push(crate::visuals::make(&settings.layer(i).visual, device, width, height, shaders)?);
-            slots.push(Slot::new(device, i, width, height, &settings.layer(i), target_of(settings, i)));
+            let layer = settings.layer(i);
+            if wanted(settings, i) {
+                layers.push(crate::visuals::make(&layer.visual, device, width, height, shaders)?);
+                slots.push(Slot::new(device, i, width, height, &layer, target_of(settings, i)));
+                ids.push(layer.visual.clone());
+            } else {
+                layers.push(Box::new(scene::Dormant::new(device)));
+                slots.push(Slot::dormant(device, i, &layer));
+                ids.push(DORMANT.to_string());
+            }
         }
         let mod_layout = scene::tex_layout(device, "mod", 1);
         let mod_pipelines = build_mods(device, shaders, &mod_layout)?;
@@ -839,11 +878,12 @@ impl Director {
             ..Default::default()
         });
         Ok(Self {
-            ids: (0..MAX_LAYERS).map(|i| settings.layer(i).visual.clone()).collect(),
+            ids,
             layers,
             slots,
             outgoing: (0..MAX_LAYERS).map(|_| None).collect(),
             last_layers: (0..MAX_LAYERS).map(|i| settings.layer(i)).collect(),
+            off_since: vec![None; MAX_LAYERS],
             pipes: Pipes { mod_layout, mod_pipelines, blit, glow_blur, light, mirror_sampler, sampler, layer_layout, layer_pipelines, mix_layout, mix_pipeline, blend_layout, seen },
             one_buf,
             composite: hdr_texture(device, "composite", width, height),
@@ -868,25 +908,52 @@ impl Director {
 
     /// Rebuild any layer whose visual kind changed in the settings. The old
     /// visual moves to the slot's outgoing seat and fades out, with the
-    /// settings it had, while the new one fades in.
+    /// settings it had, while the new one fades in. A slot nothing has used
+    /// for a few seconds goes dormant, and wakes when its layer is turned on
+    /// or focused (ADR-0008).
     pub fn sync(&mut self, device: &wgpu::Device, shaders: &ShaderSet, settings: &Settings) {
         let (secs, stagger) = self.pending.unwrap_or((FADE_MANUAL_S, 0.0));
+        let ranks = stagger_ranks(settings, &self.outgoing);
         for i in 0..MAX_LAYERS {
+            let fade = &self.slots[i].fade;
+            let busy = wanted(settings, i) || self.outgoing[i].is_some() || fade.level() > 0.0 || !fade.done();
+            if !busy {
+                let since = *self.off_since[i].get_or_insert_with(Instant::now);
+                if self.ids[i] != DORMANT && since.elapsed().as_secs_f32() > DORMANT_AFTER_S {
+                    self.layers[i] = Box::new(scene::Dormant::new(device));
+                    self.slots[i] = Slot::dormant(device, i, &settings.layer(i));
+                    self.ids[i] = DORMANT.to_string();
+                }
+                // An unused slot does not follow its visual until it is used.
+                continue;
+            }
+            self.off_since[i] = None;
             let want = &settings.layer(i).visual;
             if &self.ids[i] == want {
                 continue;
             }
+            let waking = self.ids[i] == DORMANT;
             self.ids[i] = want.clone();
             match crate::visuals::make(want, device, self.width, self.height, shaders) {
+                Ok(s) if waking => {
+                    // Nothing showed: no visual to fade out, a fresh slot at zero.
+                    self.layers[i] = s;
+                    self.slots[i] = Slot::new(device, i, self.width, self.height, &settings.layer(i), 0.0);
+                }
                 Ok(s) => {
                     let old = std::mem::replace(&mut self.layers[i], s);
                     let mut slot = std::mem::replace(&mut self.slots[i], Slot::new(device, i, self.width, self.height, &settings.layer(i), 0.0));
-                    slot.fade.aim(0.0, secs, stagger_delay(stagger, i));
+                    slot.fade.aim(0.0, secs, stagger * ranks[i]);
                     self.outgoing[i] = Some(Outgoing { scene: old, slot, layer: self.last_layers[i].clone() });
                 }
                 Err(e) => self.last_error = Some(format!("{}: {e}", crate::visuals::name(want))),
             }
         }
+    }
+
+    /// How many slots hold a built visual (for the Performance section).
+    pub fn awake(&self) -> usize {
+        self.ids.iter().filter(|id| id.as_str() != DORMANT).count()
     }
 
     /// Let every visual check its sources (loaded visuals reload when saved).
@@ -919,6 +986,8 @@ impl Director {
         self.ids.insert(to, k);
         let p = self.last_layers.remove(from);
         self.last_layers.insert(to, p);
+        let t = self.off_since.remove(from);
+        self.off_since.insert(to, t);
     }
 
     /// Move a modifier within layer `layer`'s chain so its live state
@@ -1088,6 +1157,7 @@ impl Director {
         // closely. Entries are bottom to top, so slot 1 ends on top, with a
         // slot's outgoing visual just under its new one.
         let pending = self.pending.take();
+        let ranks = stagger_ranks(settings, &self.outgoing);
         let mut entries: Vec<(bool, usize, f32)> = Vec::new(); // (outgoing, slot, level)
         for i in (0..MAX_LAYERS.min(self.layers.len())).rev() {
             // A visual still compiling holds its slot dark, and the visual it
@@ -1103,7 +1173,7 @@ impl Director {
             let slot = &mut self.slots[i];
             if !ready {
                 if let Some((secs, stagger)) = pending {
-                    slot.held = Some((secs, stagger_delay(stagger, i)));
+                    slot.held = Some((secs, stagger * ranks[i]));
                 } else if slot.held.is_none() {
                     slot.held = Some((FADE_ARRIVE_S, 0.0));
                 }
@@ -1116,7 +1186,7 @@ impl Director {
                 slot.fade = Fade::at(to);
             }
             let (secs, delay) = match (pending, slot.held.take()) {
-                (Some((secs, stagger)), _) => (secs, stagger_delay(stagger, i)),
+                (Some((secs, stagger)), _) => (secs, stagger * ranks[i]),
                 (None, Some(held)) => held,
                 (None, None) if (slot.fade.to > 0.0) != (to > 0.0) => (FADE_MANUAL_S, 0.0),
                 (None, None) => (FADE_SLIDER_S, 0.0),
@@ -1684,6 +1754,17 @@ mod tests {
         assert_eq!(std::mem::size_of::<ModParams>(), 80);
         assert_eq!(std::mem::offset_of!(ModParams, p0), 16);
         assert_eq!(std::mem::offset_of!(ModParams, p3), 64);
+    }
+
+    #[test]
+    fn stagger_counts_layers_in_use_below() {
+        // Layers 1, 3 and 6 on: the bottom one leads, layer 1 comes last,
+        // and the slots that are off add no wait (ADR-0008).
+        let mut s = Settings::default();
+        s.layers = (0..6).map(|i| Layer::new("scope", matches!(i, 0 | 2 | 5), 1.0)).collect();
+        let r = stagger_ranks(&s, &[]);
+        assert_eq!((r[0], r[2], r[5]), (2.0, 1.0, 0.0));
+        assert_eq!(r.len(), MAX_LAYERS);
     }
 
     #[test]

@@ -33,7 +33,16 @@ pub const FAMILY_MONO: &str = "mono";
 
 /// One fixed hue per layer slot, used on its stack row, its bar pip and the
 /// inspector header so the layer being edited is known without reading.
-pub const LAYER_HUES: [Color32; 3] = [ACCENT, Color32::from_rgb(0x6f, 0xb3, 0xff), Color32::from_rgb(0xff, 0xc4, 0x6b)];
+pub const LAYER_HUES: [Color32; 8] = [
+    ACCENT,
+    Color32::from_rgb(0x6f, 0xb3, 0xff),
+    Color32::from_rgb(0xff, 0xc4, 0x6b),
+    Color32::from_rgb(0xff, 0x7a, 0xb8),
+    Color32::from_rgb(0xb4, 0x8c, 0xff),
+    Color32::from_rgb(0x5f, 0xe0, 0xd0),
+    Color32::from_rgb(0xff, 0x8a, 0x65),
+    Color32::from_rgb(0xc8, 0xf0, 0x6b),
+];
 
 pub fn layer_hue(i: usize) -> Color32 {
     LAYER_HUES[i % LAYER_HUES.len()]

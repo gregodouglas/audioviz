@@ -124,7 +124,15 @@ impl Chrome {
             // Scene name, then one pip per layer (dot = on, underline = editing), centred.
             let scene_label = if input.scene_name.is_empty() { "Unsaved scene".to_string() } else { input.scene_name.to_string() };
             let scene_w = painter.layout_no_wrap(scene_label.clone(), theme::sans(12.0), TEXT).size().x + 26.0;
-            let widths: Vec<f32> = input.layers.iter().map(|(l, _)| painter.layout_no_wrap(l.clone(), theme::bold(12.0), TEXT).size().x + 30.0).collect();
+            let mut labels: Vec<String> = input.layers.iter().map(|(l, _)| l.clone()).collect();
+            let measure = |labels: &[String]| -> Vec<f32> { labels.iter().map(|l| painter.layout_no_wrap(l.clone(), theme::bold(12.0), TEXT).size().x + 30.0).collect() };
+            let mut widths = measure(&labels);
+            // Too many to name between the mark and the window controls:
+            // numbers (eight layers on a narrow window).
+            if widths.iter().sum::<f32>() + scene_w + 64.0 > bar.width() - 320.0 {
+                labels = (1..=labels.len()).map(|i| i.to_string()).collect();
+                widths = measure(&labels);
+            }
             let total: f32 = widths.iter().sum::<f32>() + scene_w + 64.0;
             let mut x = bar.center().x - total * 0.5;
             let sr = Rect::from_min_size(pos2(x, bar.min.y), vec2(scene_w, BAR_H));
@@ -136,8 +144,8 @@ impl Chrome {
             }
             self.regions.interactive.push(sr);
             x += scene_w;
-            for (i, (label, on)) in input.layers.iter().enumerate() {
-                let pw = widths[i];
+            for (i, (_, on)) in input.layers.iter().enumerate() {
+                let (pw, label) = (widths[i], &labels[i]);
                 let r = Rect::from_min_size(pos2(x, bar.min.y), vec2(pw, BAR_H));
                 let resp = ui.interact(r, egui::Id::unique(("pip", i)), Sense::click());
                 let active = i == input.editing;

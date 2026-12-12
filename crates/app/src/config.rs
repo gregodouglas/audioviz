@@ -218,6 +218,26 @@ mod tests {
     }
 
     #[test]
+    fn opacity_above_one_moves_to_brightness() {
+        // ADR-0008: opacity is the mix (0..1); the gain above it is Brightness.
+        let text = r#"{"layers":[{"visual":"scope","enabled":true,"opacity":2.0,"brightness":0.5},{"visual":"wheel","enabled":true,"opacity":0.4}]}"#;
+        let s = parse(text).unwrap();
+        assert_eq!(s.layers[0].opacity, 1.0);
+        assert!((s.layers[0].brightness - 1.5).abs() < 1e-6, "2x is one stop, added to what was there");
+        assert_eq!((s.layers[1].opacity, s.layers[1].brightness), (0.4, 0.0), "a mix below 1 is untouched");
+    }
+
+    #[test]
+    fn layers_are_capped_and_editing_follows() {
+        let layers: Vec<String> = (0..10).map(|_| r#"{"visual":"scope","enabled":true}"#.to_string()).collect();
+        let s = parse(&format!(r#"{{"layers":[{}],"editing":9}}"#, layers.join(","))).unwrap();
+        assert_eq!(s.layers.len(), crate::settings::MAX_LAYERS);
+        assert_eq!(s.editing, crate::settings::MAX_LAYERS - 1);
+        let one = parse(r#"{"layers":[{"visual":"scope","enabled":true}],"editing":2}"#).unwrap();
+        assert_eq!((one.layer_count(), one.editing), (1, 0));
+    }
+
+    #[test]
     fn current_format_round_trips() {
         let s = Settings::default();
         let text = serde_json::to_string(&s).unwrap();

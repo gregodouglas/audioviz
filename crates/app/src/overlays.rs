@@ -187,7 +187,7 @@ pub fn calibration(ctx: &egui::Context, view: &CalibrationView, current_delay: f
 pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Tab", "Settings panel"),
     ("H", "Hide everything; H or Tab shows it again"),
-    ("1 2 3", "Layer to edit"),
+    ("1 to 8", "Layer to edit"),
     ("Space", "Next scene (tap while calibrating)"),
     ("A", "Auto scene director"),
     ("N", "Show what is playing"),

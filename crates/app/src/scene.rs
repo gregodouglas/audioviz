@@ -102,6 +102,36 @@ pub trait Scene {
     fn ui(&mut self, _ui: &mut egui::Ui, _layer: &mut Layer) {}
 }
 
+/// What a slot holds while nothing uses it (ADR-0008): its layer is off,
+/// not in focus, and has faded out. A 1x1 texture and nothing drawn, so
+/// eight slots cost what the layers in use cost.
+pub struct Dormant {
+    out: wgpu::TextureView,
+}
+
+impl Dormant {
+    pub fn new(device: &wgpu::Device) -> Self {
+        Self { out: hdr_texture(device, "dormant", 1, 1) }
+    }
+}
+
+impl Scene for Dormant {
+    fn id(&self) -> &'static str {
+        ""
+    }
+    fn name(&self) -> &'static str {
+        "nothing"
+    }
+    fn resize(&mut self, _device: &wgpu::Device, _width: u32, _height: u32) {}
+    fn reload_shaders(&mut self, _device: &wgpu::Device, _shaders: &ShaderSet) -> Result<(), String> {
+        Ok(())
+    }
+    fn render(&mut self, _queue: &wgpu::Queue, _encoder: &mut wgpu::CommandEncoder, _ctx: &FrameCtx, _layer: &Layer) {}
+    fn output(&self) -> &wgpu::TextureView {
+        &self.out
+    }
+}
+
 /// Helpers shared by visuals.
 pub fn hdr_texture(device: &wgpu::Device, label: &str, width: u32, height: u32) -> wgpu::TextureView {
     device

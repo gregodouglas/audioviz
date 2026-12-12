@@ -23,7 +23,7 @@ use crate::preset_store::{self, PresetDef};
 use crate::scene_store::{self, SceneDef};
 /// Most waveform samples kept for one frame.
 const MAX_POINTS: usize = 32_768;
-use crate::settings::{AudioSourceKind, MAX_LAYERS, Section, Settings};
+use crate::settings::{AudioSourceKind, Layer, LayerTab, MAX_LAYERS, Section, Settings};
 use crate::shaders::ShaderSet;
 use crate::strip::Strip;
 use crate::theme::{self, PANEL_W, STRIP_H};
@@ -574,7 +574,38 @@ impl Running {
     }
 
     fn select_layer(&mut self, i: usize) {
-        self.settings.editing = i.min(MAX_LAYERS - 1);
+        if i < self.settings.layer_count() {
+            self.settings.editing = i;
+        }
+    }
+
+    /// A new layer under the others, in focus on its Visual tab.
+    fn add_layer(&mut self) {
+        let n = self.settings.layers.len();
+        if n >= MAX_LAYERS {
+            return;
+        }
+        self.settings.layers.push(Layer::new("ribbons", true, 0.5));
+        self.settings.editing = n;
+        self.settings.layer_tab = LayerTab::Visual;
+    }
+
+    /// Take layer `i` out of the scene. Its slot moves to the bottom and
+    /// fades out there; the layers under it move up with their live state.
+    fn remove_layer(&mut self, i: usize) {
+        let n = self.settings.layers.len();
+        if n <= 1 || i >= n {
+            return;
+        }
+        self.director.move_layer(i, MAX_LAYERS - 1);
+        self.settings.layers.remove(i);
+        let e = self.settings.editing;
+        self.settings.editing = if e > i { e - 1 } else { e.min(n - 2) };
+        self.settings.solo = match self.settings.solo {
+            Some(s) if s == i => None,
+            Some(s) if s > i => Some(s - 1),
+            s => s,
+        };
     }
 
     fn check_updates(&mut self) {
@@ -875,8 +906,8 @@ impl Running {
             strip_actions = strip.draw(ctx, now_playing.as_ref(), &mut settings.tint_from_art, settings.show_now_playing, accent, t_strip, right);
             panel_actions = panel::draw(ctx, settings, panel_state, &features, &stats, &mut director.layers, t_panel);
             let input = ChromeInput {
-                layers: (0..MAX_LAYERS).map(|i| { let l = settings.layer(i); (crate::visuals::short(&l.visual).to_string(), l.enabled && l.opacity > 0.0) }).collect(),
-                editing: settings.editing.min(MAX_LAYERS - 1),
+                layers: (0..settings.layer_count()).map(|i| { let l = settings.layer(i); (crate::visuals::short(&l.visual).to_string(), l.enabled && l.opacity > 0.0) }).collect(),
+                editing: settings.editing.min(settings.layer_count() - 1),
                 scene_name: &settings.scene_name,
                 auto: settings.auto_scenes,
                 capture: &capture,
@@ -984,6 +1015,12 @@ impl Running {
         }
         if let Some((from, to)) = panel_actions.move_layer {
             self.move_layer(from, to);
+        }
+        if panel_actions.add_layer {
+            self.add_layer();
+        }
+        if let Some(i) = panel_actions.remove_layer {
+            self.remove_layer(i);
         }
         if let Some((layer, from, to)) = panel_actions.move_modifier {
             self.director.move_modifier(layer, from, to);
@@ -1338,6 +1375,11 @@ impl Running {
             KeyCode::Digit1 => self.select_layer(0),
             KeyCode::Digit2 => self.select_layer(1),
             KeyCode::Digit3 => self.select_layer(2),
+            KeyCode::Digit4 => self.select_layer(3),
+            KeyCode::Digit5 => self.select_layer(4),
+            KeyCode::Digit6 => self.select_layer(5),
+            KeyCode::Digit7 => self.select_layer(6),
+            KeyCode::Digit8 => self.select_layer(7),
             _ => {}
         }
     }

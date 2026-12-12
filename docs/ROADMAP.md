@@ -9,11 +9,20 @@ Rewritten 2026-10-23 at 0.4.76. Done items were dropped from this file; the phas
 - **Released:** v0.1.0 (2026-10-17) is the only published release. Everything since then is code on `main`, with installers built locally when Greg wants one. A tagged 0.4.x release with notes waits for the pace to settle (Greg's call).
 - **On `main`:** 30 visuals, all loaded from folders (none compiled in); 43 factory scenes; 17 effects; two directors; the audio engine (ADR-0006); the lab (ADR-0003); motion per ADR-0007.
 
+## Layers and mixing (ADR-0008)
+
+Greg's priority as of 2026-12-11. Increment 1 (0.4.80) is done: the lab's `--mix`, eight layers allocated when used, opacity 0 to 1. Next:
+
+2. The compositor: coverage (Light and Full keys), the blend groups, Levelling Off, mattes; then the Drawn key. The levelling and blend pass costs about 0.47 ms a layer at 1600x1000 today: measure it with eight layers on.
+3. The mixer and the Mix tab, with a dial widget.
+4. The mix moves: layer links, Swap.
+5. Transforms. 6. Mix effects. 7. Factory scenes that use it all, then the hand-test pass below on the new panel.
+
 ## Hand tests owed
 
 Mouse paths never reach egui from posted messages, so these need a person:
 
-- Panel: drag a stack row by its hue bar, the effect chips, inline opacity, dropdowns, typing into a value, double-click reset, Esc out of an effect page.
+- Panel: drag a stack row by its hue bar, the effect chips, inline opacity, dropdowns, typing into a value, double-click reset, Esc out of an effect page; + Add layer up to eight, right-click a layer's name to remove it, keys 1 to 8. (Wait for ADR-0008's mixer, which replaces the stack.)
 - Scenes section: Duplicate, Rename, Delete and Restore from the row menu.
 - Your own visuals: New visual, Open visuals folder, Restore factory visuals, a folder dropped in by hand (steps in `docs/phase6-ui.md`).
 - Blend modes: set a layer to *over* and move it between slots 1 and 2.

@@ -1126,6 +1126,11 @@ fn stack(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelState, a: 
     // so the faders keep the room otherwise.
     let any_matte = (0..count).any(|i| settings.layer(i).matte.is_some());
     let any_fx = (0..count).any(|i| !settings.layer(i).modifiers.is_empty());
+    // Which layers the music moves (links or a swap), and whose opacity.
+    let swapped: Vec<usize> = (0..count).filter_map(|i| settings.layer(i).swap.map(|s| (i, s.with))).flat_map(|(i, w)| [i, w.wrapping_sub(1)]).collect();
+    let moves = |i: usize| !settings.layer(i).mix_links.is_empty() || swapped.contains(&i);
+    let any_moves = (0..count).any(moves);
+    let moved: Vec<bool> = (0..count).map(moves).collect();
     for i in 0..count {
         let focused = i == editing;
         let hue = theme::layer_hue(i);
@@ -1183,10 +1188,22 @@ fn stack(ui: &mut egui::Ui, settings: &mut Settings, state: &mut PanelState, a: 
             }
             // The fader takes what the marks leave.
             let gap = ui.spacing().item_spacing.x;
-            let marks = 16.0 + gap + if any_matte { 16.0 + gap } else { 0.0 } + if any_fx { 24.0 + gap } else { 0.0 };
+            let marks = 16.0 + gap + if any_matte { 16.0 + gap } else { 0.0 } + if any_fx { 24.0 + gap } else { 0.0 } + if any_moves { 16.0 + gap } else { 0.0 };
             let w = (ui.available_width() - marks).max(24.0);
-            let tip = if l.show { "Opacity: how much of this layer goes into the mix. Drag or click; double-click for 1. Its Brightness is on the Mix tab." } else { "Opacity. Show is off: this layer is only a matte for another." };
-            widgets::fader(ui, &mut l.opacity, 1.0, vec2(w, 18.0), hue, !l.enabled || !l.show).on_hover_text(tip);
+            // While the music drives the opacity the fader shows it and does not take a drag.
+            let driven = l.mix_links.get().iter().any(|k| k.param == "opacity") || swapped.contains(&i);
+            if driven {
+                let mut v = crate::links::fx_live(crate::links::layer_owner(i), "mix.opacity").unwrap_or(l.opacity);
+                widgets::fader(ui, &mut v, 1.0, vec2(w, 18.0), hue, !l.enabled || !l.show).on_hover_text("Opacity, following the music (a link or a swap): set it on the Mix tab.");
+            } else {
+                let tip = if l.show { "Opacity: how much of this layer goes into the mix. Drag or click; double-click for 1. Its Brightness is on the Mix tab." } else { "Opacity. Show is off: this layer is only a matte for another." };
+                widgets::fader(ui, &mut l.opacity, 1.0, vec2(w, 18.0), hue, !l.enabled || !l.show).on_hover_text(tip);
+            }
+            if let Some(r) = row_mark(ui, if any_moves { 16.0 } else { 0.0 }, moved[i].then_some("L"), ACCENT) {
+                if r.on_hover_text("The music moves this layer's mix (links or a swap). Click for the Mix tab.").clicked() {
+                    open_tab = Some((i, LayerTab::Mix));
+                }
+            }
             if let Some(r) = row_mark(ui, if any_matte { 16.0 } else { 0.0 }, matte_of.as_ref().map(|_| "M"), hue) {
                 let (n, v) = matte_of.clone().unwrap_or_default();
                 if r.on_hover_text(format!("Matte: shown through layer {n} ({v}). Click for the Mix tab.")).clicked() {
@@ -1432,6 +1449,9 @@ fn mix_tab(ui: &mut egui::Ui, settings: &mut Settings, editing: usize) {
     let shared = settings.space == Space::Shared;
     // The other layers, for the matte list: (index, "2 · Ribbons").
     let others: Vec<(usize, String)> = (0..settings.layer_count()).filter(|&i| i != editing).map(|i| (i, format!("{} · {}", i + 1, crate::visuals::short(&settings.layer(i).visual)))).collect();
+    // A swap another layer holds with this one.
+    let swapped_by: Option<(usize, crate::settings::Swap)> = (0..settings.layer_count()).filter(|&i| i != editing).find_map(|i| settings.layer(i).swap.filter(|s| s.with == editing + 1).map(|s| (i, s)));
+    let at = FxAt { owner: crate::links::layer_owner(editing) };
     let l = settings.layer_mut(editing);
     if shared && crate::shader_visual::can_join_space(&l.visual) {
         hint(ui, "In the shared space the layers' light joins as one picture: the space blends by its top layer's Blend, Key and Matte. Brightness balances this layer against the others.");
@@ -1442,8 +1462,8 @@ fn mix_tab(ui: &mut egui::Ui, settings: &mut Settings, editing: usize) {
     if let Some(i) = dropdown_help(ui, "Blend", &names, Blend::ALL.iter().position(|b| *b == l.blend), |i| Some(Blend::ALL[i].summary())) {
         l.blend = Blend::ALL[i];
     }
-    slider_def(ui, "Opacity", &mut l.opacity, Some(1.0), 0.0..=1.0, |v| format!("{v:.2}"), false).on_hover_text("How much of this layer goes into the mix; the fader in its row is the same.");
-    slider_def(ui, "Brightness", &mut l.brightness, Some(0.0), -3.0..=3.0, |v| if v.abs() < 0.05 { "as levelled".into() } else { format!("{v:+.1} stops") }, false).on_hover_text("Light after levelling: +1 doubles it, -1 halves it. Opacity is its share of the mix.");
+    fx_slider(ui, at, &mut l.mix_links, "opacity", "Opacity", &mut l.opacity, Some(1.0), 0.0..=1.0, |v| format!("{v:.2}"), false);
+    fx_slider(ui, at, &mut l.mix_links, "brightness", "Brightness", &mut l.brightness, Some(0.0), -3.0..=3.0, |v| if v.abs() < 0.05 { "0 EV".into() } else { format!("{v:+.1} EV") }, false);
     let mut levelled = l.levelling == Levelling::Auto;
     if toggle_row(ui, "Levelled", &mut levelled).on_hover_text("Brought to the same brightness as the other layers, so opacity is the mix. Off: as the visual draws it, darks stay dark (good for a matte or a multiply).").changed() {
         l.levelling = if levelled { Levelling::Auto } else { Levelling::Off };
@@ -1458,9 +1478,7 @@ fn mix_tab(ui: &mut egui::Ui, settings: &mut Settings, editing: usize) {
         l.key.mode = Key::ALL[i];
     }
     if (if l.key.mode == Key::Auto { auto } else { l.key.mode }) == Key::Light {
-        widgets::dial_pair(ui, "Edge",
-            widgets::Dial { name: "Threshold", value: &mut l.key.threshold, default: 0.0, range: 0.0..=4.0, help: "How bright it must be to cover, in its lit average: 1 covers from as bright as its lit parts are on average." },
-            widgets::Dial { name: "Softness", value: &mut l.key.softness, default: 1.0, range: 0.05..=4.0, help: "How gradually it goes from showing through to covering." });
+        link_dials(ui, at, &mut l.mix_links, "key_threshold", "Key threshold", &mut l.key.threshold, &mut l.key.softness, "How bright it must be to cover, in its lit average: 1 covers from as bright as its lit parts are on average.", "How gradually it goes from showing through to covering.");
     }
 
     small_caps_help(ui, "Matte", "Show this layer only through another layer's light (or its dark). Turn that layer's Show off to use it only as a matte.");
@@ -1478,10 +1496,65 @@ fn mix_tab(ui: &mut egui::Ui, settings: &mut Settings, editing: usize) {
         if let Some(i) = dropdown(ui, "By", &modes, MatteMode::ALL.iter().position(|x| *x == m.mode)) {
             m.mode = MatteMode::ALL[i];
         }
-        widgets::dial_pair(ui, "Edge",
-            widgets::Dial { name: "Threshold", value: &mut m.threshold, default: 0.0, range: 0.0..=4.0, help: "How bright that layer must be to let this one through, in its lit average." },
-            widgets::Dial { name: "Softness", value: &mut m.softness, default: 1.0, range: 0.05..=4.0, help: "How gradually it lets this layer through." });
+        link_dials(ui, at, &mut l.mix_links, "matte_threshold", "Matte threshold", &mut m.threshold, &mut m.softness, "How bright that layer must be to let this one through, in its lit average.", "How gradually it lets this layer through.");
     }
+
+    small_caps_help(ui, "Swap", "Trade places with another layer on the music: every so many bars (or beats, phrases, section changes, drops) the two trade their opacity and brightness, crossfading. Set each layer's own opacity and brightness for its turn in front and behind.");
+    if let Some((i, s)) = swapped_by {
+        hint(ui, &format!("Layer {} swaps with this one every {} {}: set it there.", i + 1, s.every, s.on.name().to_lowercase()));
+    } else {
+        let mut items: Vec<&str> = vec!["None"];
+        items.extend(others.iter().map(|(_, n)| n.as_str()));
+        let sel = match l.swap {
+            None => Some(0),
+            Some(s) => others.iter().position(|(i, _)| *i + 1 == s.with).map(|p| p + 1),
+        };
+        if let Some(i) = dropdown_help(ui, "With", &items, sel, |i| Some(if i == 0 { "No swap." } else { "Trade opacity and brightness with that layer on the music." })) {
+            l.swap = if i == 0 { None } else { Some(crate::settings::Swap { with: others[i - 1].0 + 1, ..l.swap.unwrap_or_default() }) };
+        }
+        if let Some(s) = l.swap.as_mut() {
+            use crate::settings::SwapOn;
+            let ons: Vec<&str> = SwapOn::ALL.iter().map(|o| o.name()).collect();
+            if let Some(i) = dropdown_help(ui, "Counting", &ons, SwapOn::ALL.iter().position(|o| *o == s.on), |i| Some(SwapOn::ALL[i].summary())) {
+                s.on = SwapOn::ALL[i];
+            }
+            slider_def(ui, "Every", &mut s.every, Some(4), 1..=16, |v| format!("{v:.0}"), false).on_hover_text("How many of them between trades.");
+            slider_def(ui, "Crossfade", &mut s.fade_s, Some(1.0), 0.0..=8.0, |v| if v < 0.005 { "cut".into() } else { format!("{v:.1} s") }, false).on_hover_text("How long a trade takes. At 0 it cuts on the count.");
+        }
+    }
+}
+
+/// A threshold and its softness on dials (ADR-0008), the threshold linkable
+/// to the music as `fx_slider`'s values are: while linked the dial shows the
+/// live value and the link's editor opens under the pair.
+#[allow(clippy::too_many_arguments)]
+fn link_dials(ui: &mut egui::Ui, at: FxAt, links: &mut crate::links::FxLinks, id: &str, label: &str, threshold: &mut f32, softness: &mut f32, help_t: &str, help_s: &str) {
+    let (lo, hi) = (0.0, 4.0);
+    let mut all = links.get();
+    let was = all.iter().any(|l| l.param == id);
+    let mut linked = was;
+    let mut x = if was { crate::links::fx_live(at.owner, id).unwrap_or(*threshold) } else { *threshold };
+    widgets::dial_pair(ui, "Edge",
+        widgets::Dial { name: "Threshold", value: &mut x, default: 0.0, range: lo..=hi, help: if was { "Following the music: set its range with At nothing and At full below." } else { help_t }, linked: Some(&mut linked) },
+        widgets::Dial { name: "Softness", value: softness, default: 1.0, range: 0.05..=4.0, help: help_s, linked: None });
+    if !was {
+        *threshold = x;
+    }
+    if linked && !was {
+        if all.len() < crate::links::FX_LINKS {
+            all.push(crate::links::Link::new(id, *threshold, if (hi - *threshold).abs() > 1e-6 { hi.min(*threshold + 1.0) } else { lo }));
+        }
+    } else if !linked && was {
+        all.retain(|l| l.param != id);
+        crate::links::fx_forget(at.owner, id);
+    }
+    if let Some(l) = all.iter_mut().find(|l| l.param == id) {
+        let mut test = crate::links::fx_test(at.owner, id).unwrap_or(-1.0);
+        crate::shader_visual::link_editor(ui, label, l, (lo, hi), &mut test);
+        crate::links::fx_set_test(at.owner, id, test);
+        crate::links::focus(at.owner, l, label);
+    }
+    links.set(&all);
 }
 
 /// The guide to making visuals (docs/building-visuals.md).

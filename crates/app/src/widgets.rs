@@ -107,17 +107,7 @@ fn slider_line<Num: egui::emath::Numeric>(ui: &mut Ui, label: &str, value: &mut 
                 }
             }
             if let Some(on) = linked.as_deref_mut() {
-                // The link button: three bars of a level meter.
-                let (b, resp) = ui.allocate_exact_size(vec2(14.0, 16.0), Sense::click());
-                let c = if *on { theme::ACCENT } else if resp.hovered() { TEXT } else { TEXT_3 };
-                for (k, h) in [5.0f32, 10.0, 7.0].iter().enumerate() {
-                    let x = b.left() + 3.0 + k as f32 * 4.0;
-                    ui.painter().line_segment([egui::pos2(x, b.center().y + 5.0), egui::pos2(x, b.center().y + 5.0 - h)], Stroke::new(2.0, c));
-                }
-                let resp = resp.on_hover_text(if *on { "Following the music: click to unlink" } else { "Link to the music" });
-                if resp.clicked() {
-                    *on = !*on;
-                }
+                link_button(ui, on);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let v = ui.visuals_mut();
@@ -151,6 +141,8 @@ pub struct Dial<'a> {
     pub default: f32,
     pub range: std::ops::RangeInclusive<f32>,
     pub help: &'a str,
+    /// The link button (lit while it follows the music), when it can.
+    pub linked: Option<&'a mut bool>,
 }
 
 /// Two dials on one line (ADR-0008), for values that go together (a
@@ -160,7 +152,7 @@ pub struct Dial<'a> {
 pub fn dial_pair(ui: &mut Ui, label: &str, a: Dial, b: Dial) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.spacing_mut().item_spacing.x = 6.0;
         let label_w = 72.0;
         ui.allocate_ui_with_layout(vec2(label_w, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.set_min_width(label_w);
@@ -177,7 +169,7 @@ pub fn dial_pair(ui: &mut Ui, label: &str, a: Dial, b: Dial) -> bool {
     changed
 }
 
-fn dial(ui: &mut Ui, d: Dial) -> bool {
+fn dial(ui: &mut Ui, mut d: Dial) -> bool {
     let (lo, hi) = (*d.range.start(), *d.range.end());
     let span = (hi - lo).max(1e-6);
     let before = *d.value;
@@ -229,9 +221,12 @@ fn dial(ui: &mut Ui, d: Dial) -> bool {
         ui.style_mut().text_styles.insert(egui::TextStyle::Small, theme::mono(11.5));
         ui.spacing_mut().button_padding = vec2(2.0, 0.0);
         ui.spacing_mut().interact_size.y = 14.0;
-        let dv = egui::DragValue::new(d.value).range(d.range.clone()).speed(span / 400.0).fixed_decimals(2).update_while_editing(false);
+        let dv = egui::DragValue::new(&mut *d.value).range(d.range.clone()).speed(span / 400.0).fixed_decimals(2).update_while_editing(false);
         ui.add(dv).on_hover_text("drag for fine steps, click to type");
     });
+    if let Some(on) = d.linked.as_deref_mut() {
+        link_button(ui, on);
+    }
     *d.value != before
 }
 
@@ -270,6 +265,20 @@ pub fn fader(ui: &mut Ui, value: &mut f32, default: f32, size: Vec2, color: Colo
     }
     p.text(pos2(rect.max.x - 5.0, rect.center().y), egui::Align2::RIGHT_CENTER, format!("{:.2}", *value), theme::mono(10.5), if dim { TEXT_3 } else { TEXT });
     resp.on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+}
+
+/// The link button: three bars of a level meter, lit while linked.
+pub fn link_button(ui: &mut Ui, on: &mut bool) {
+    let (b, resp) = ui.allocate_exact_size(vec2(14.0, 16.0), Sense::click());
+    let c = if *on { theme::ACCENT } else if resp.hovered() { TEXT } else { TEXT_3 };
+    for (k, h) in [5.0f32, 10.0, 7.0].iter().enumerate() {
+        let x = b.left() + 3.0 + k as f32 * 4.0;
+        ui.painter().line_segment([egui::pos2(x, b.center().y + 5.0), egui::pos2(x, b.center().y + 5.0 - h)], Stroke::new(2.0, c));
+    }
+    let resp = resp.on_hover_text(if *on { "Following the music: click to unlink" } else { "Link to the music" });
+    if resp.clicked() {
+        *on = !*on;
+    }
 }
 
 fn d_as<Num: egui::emath::Numeric>(_d: f64, default: Option<Num>) -> Num {

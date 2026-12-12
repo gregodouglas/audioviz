@@ -269,12 +269,32 @@ mod tests {
         let mut s = Settings::default();
         s.layers[2].matte = Some(Matte { layer: 1, ..Matte::default() });
         // Layer 1 moves to the bottom (position 3): the matte follows it.
-        s.renumber_mattes(|k| Some(moved_to(k, 0, 2)));
+        s.renumber_layer_refs(|k| Some(moved_to(k, 0, 2)));
         assert_eq!(s.layers[2].matte.map(|m| m.layer), Some(3));
         assert_eq!((moved_to(1, 0, 2), moved_to(2, 2, 0), moved_to(0, 2, 0)), (0, 0, 1));
         // Removing the layer it reads takes the matte away.
-        s.renumber_mattes(|k| if k == 2 { None } else { Some(k) });
+        s.renumber_layer_refs(|k| if k == 2 { None } else { Some(k) });
         assert!(s.layers[2].matte.is_none());
+    }
+
+    #[test]
+    fn mix_links_and_swaps_save_and_follow_their_layers() {
+        use crate::links::Link;
+        use crate::settings::{Layer, Swap, SwapOn, moved_to};
+        // Left out of a file at their defaults.
+        let json = serde_json::to_string(&Layer::new("ribbons", true, 1.0)).unwrap();
+        assert!(!json.contains("mix_links") && !json.contains("swap"), "{json}");
+        let mut s = Settings::default();
+        s.layers[0].swap = Some(Swap { with: 2, on: SwapOn::Phrases, every: 2, fade_s: 0.5 });
+        s.layers[1].mix_links.set(&[Link::new("opacity", 0.2, 1.0)]);
+        let back = parse(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.layers[0].swap, s.layers[0].swap);
+        assert_eq!(back.layers[1].mix_links.get(), s.layers[1].mix_links.get());
+        // A swap follows its partner when layers move, and goes with it.
+        s.renumber_layer_refs(|k| Some(moved_to(k, 1, 2)));
+        assert_eq!(s.layers[0].swap.map(|w| w.with), Some(3));
+        s.renumber_layer_refs(|k| if k == 2 { None } else { Some(k) });
+        assert!(s.layers[0].swap.is_none());
     }
 
     #[test]

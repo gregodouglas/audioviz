@@ -1,6 +1,6 @@
 # ADR-0008 — Layers and mixing: coverage, blends, mattes, a mix that moves, a mixer
 
-- **Status:** Accepted 2026-12-11 (Greg: "go ahead"). Increment 1 done in 0.4.80; increment 2 (the compositor, without the Drawn key) in 0.4.81; increment 3 (the mixer, the Mix tab, dials) in 0.4.82, without the link buttons, which come with layer links in increment 4. Proposed the same day (Greg: "improve the layering and layer blends ... we can get really good mixed visuals this way, but I think the layers have been built in a way that limits them and the actual interface can be improved in regards to controls and dials". All four limits below bother him; full ADR in increments; raise the cap to 6 or more).
+- **Status:** Accepted 2026-12-11 (Greg: "go ahead"). Increment 1 done in 0.4.80; increment 2 (the compositor, without the Drawn key) in 0.4.81; increment 3 (the mixer, the Mix tab, dials) in 0.4.82; increment 4 (layer links, Swap) in 0.4.83. Proposed the same day (Greg: "improve the layering and layer blends ... we can get really good mixed visuals this way, but I think the layers have been built in a way that limits them and the actual interface can be improved in regards to controls and dials". All four limits below bother him; full ADR in increments; raise the cap to 6 or more).
 - **Context:** A scene is up to three layers (`MAX_LAYERS = 3`). Each is drawn, levelled to one brightness, put through its effects and blended onto the ones below (`layer_blend.wgsl`). What limits the mixes:
   1. **No coverage.** Visuals write light only: `shade` returns alpha 1, and the layer's alpha is thrown away at the blend. *Over* fakes coverage from brightness, so nothing dark can block what is below it, and there are no cutouts or silhouettes.
   2. **Four blends, one used.** Add, Over, Screen, Multiply. Every one of the 127 layers in the 43 factory scenes is Add, so every mix is light piled on light.
@@ -88,7 +88,7 @@ Each ends in a commit, a log entry in `docs/phase6-ui.md` and this ADR's status.
 1. **Ground work:** the lab's `--mix`; slots allocated on use; `MAX_LAYERS` 8; Opacity and Brightness split, with migration. Every factory scene renders the same as before (lab sheets of all 43, before and after).
 2. **Compositor:** coverage (Light and Full keys), the blend modes, Levelling Off, mattes. *Done in 0.4.81, with the meter made parallel (levelling was 0.34 ms a layer, now about 0.15).* Then the Drawn key.
 3. **The mixer and the Mix tab**, with the dial widget. *Done in 0.4.82. The row lost its order arrows (right-click moves) and the chain chips (an `Fx` mark opens the Effects tab); the matte and effects columns show only while some layer uses them, as the panel's content is 292 px wide.*
-4. **The mix moves:** layer links, Swap.
+4. **The mix moves:** layer links, Swap. *Done in 0.4.83. Swap trades opacity and brightness (not the stack order); a driven opacity multiplies the fade instead of going through the slider's ramp. The transform's links come with increment 5, which needs more than an effect's four.*
 5. **Transforms.**
 6. **Mix effects.**
 7. **Factory scenes** that use all of it (at least six new ones: a matte, Difference, a swap on sections, a transform that breathes), docs (`docs/visuals.md`, `docs/model.md`), and the hand-test list for Greg's pass.

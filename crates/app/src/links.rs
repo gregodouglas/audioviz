@@ -423,9 +423,21 @@ pub fn fx_forget(owner: u64, param: &str) {
     }
 }
 
+/// Keeps a value the panel shows live (what the music set this frame).
+pub fn set_live(owner: u64, param: &str, v: f32) {
+    if let Ok(mut live) = FX_LIVE.lock() {
+        live.insert((owner, param.to_string()), v);
+    }
+}
+
+/// Who runs layer `layer`'s mix links (ADR-0008).
+pub fn layer_owner(layer: usize) -> u64 {
+    (1u64 << 50) | layer as u64
+}
+
 /// Steps each of `links` one frame (their state in `runs`) and hands each
 /// field's value to `set`, keeping it as the live value and for the probe.
-fn run_fx(links: &FxLinks, f: &FeatureFrame, runs: &mut BTreeMap<String, LinkRun>, dt: f32, owner: u64, mut set: impl FnMut(&str, f32)) {
+pub fn run_links(links: &FxLinks, f: &FeatureFrame, runs: &mut BTreeMap<String, LinkRun>, dt: f32, owner: u64, mut set: impl FnMut(&str, f32)) {
     for l in links.get() {
         let run = runs.entry(l.param.clone()).or_default();
         let step = l.step(f, fx_test(owner, &l.param), run, dt);
@@ -441,7 +453,7 @@ fn run_fx(links: &FxLinks, f: &FeatureFrame, runs: &mut BTreeMap<String, LinkRun
 /// left alone), stepping each link's state in `runs`.
 pub fn apply_fx(m: &crate::settings::Modifier, f: &FeatureFrame, runs: &mut BTreeMap<String, LinkRun>, dt: f32, owner: u64) -> crate::settings::Modifier {
     let mut out = *m;
-    run_fx(m.links(), f, runs, dt, owner, |name, v| {
+    run_links(m.links(), f, runs, dt, owner, |name, v| {
         if let Some(x) = out.number_mut(name) {
             *x = v;
         }
@@ -456,7 +468,7 @@ pub const PICTURE_OWNER: u64 = 1u64 << 49;
 pub fn apply_picture(p: &crate::settings::PostSettings, f: &FeatureFrame, runs: &mut BTreeMap<String, LinkRun>, dt: f32) -> crate::settings::PostSettings {
     let mut out = *p;
     if !p.links.is_empty() {
-        run_fx(&p.links, f, runs, dt, PICTURE_OWNER, |name, v| {
+        run_links(&p.links, f, runs, dt, PICTURE_OWNER, |name, v| {
             if let Some(x) = out.number_mut(name) {
                 *x = v;
             }

@@ -15,6 +15,7 @@ pub mod gpu;
 pub mod gpu_timer;
 pub mod hittest;
 pub mod links;
+pub mod mixing;
 pub mod overlays;
 pub mod panel;
 pub mod pictures;

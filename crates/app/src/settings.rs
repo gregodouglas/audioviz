@@ -1449,6 +1449,60 @@ impl Default for Matte {
     }
 }
 
+/// What a swap counts (ADR-0008): beats, bars, eight-bar phrases, section
+/// changes or drops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SwapOn {
+    Beats,
+    #[default]
+    Bars,
+    Phrases,
+    Changes,
+    Drops,
+}
+
+impl SwapOn {
+    pub const ALL: [SwapOn; 5] = [SwapOn::Beats, SwapOn::Bars, SwapOn::Phrases, SwapOn::Changes, SwapOn::Drops];
+    pub fn name(self) -> &'static str {
+        match self {
+            SwapOn::Beats => "Beats",
+            SwapOn::Bars => "Bars",
+            SwapOn::Phrases => "Phrases",
+            SwapOn::Changes => "Section changes",
+            SwapOn::Drops => "Drops",
+        }
+    }
+    pub fn summary(self) -> &'static str {
+        match self {
+            SwapOn::Beats => "Counts beats, when the beat is found.",
+            SwapOn::Bars => "Counts bars, on their first beat.",
+            SwapOn::Phrases => "Counts eight-bar phrases.",
+            SwapOn::Changes => "Counts changes in the music: a new section, a new sound.",
+            SwapOn::Drops => "Counts drops after a build.",
+        }
+    }
+}
+
+/// Two layers trading places in the mix (ADR-0008): every so many beats,
+/// bars, phrases, changes or drops, this layer and the one it names trade
+/// their opacity and brightness, crossfading over `fade_s` seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Swap {
+    /// The other layer, counted from 1 as the panel shows them.
+    pub with: usize,
+    pub on: SwapOn,
+    pub every: u32,
+    pub fade_s: f32,
+}
+
+impl Default for Swap {
+    fn default() -> Self {
+        Self { with: 2, on: SwapOn::Bars, every: 4, fade_s: 1.0 }
+    }
+}
+
 /// Which part of the spectrum a layer reacts to.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1568,6 +1622,14 @@ pub struct Layer {
     /// Whether it is drawn itself; off for a layer that is only a matte.
     #[serde(skip_serializing_if = "is_true")]
     pub show: bool,
+    /// The mix's links to the music (ADR-0008): Opacity, Brightness and the
+    /// key's and matte's thresholds, by `"param"`: `opacity`, `brightness`,
+    /// `key_threshold`, `matte_threshold`. Kept when the visual changes.
+    #[serde(skip_serializing_if = "crate::links::FxLinks::is_empty")]
+    pub mix_links: crate::links::FxLinks,
+    /// Trading places with another layer on the music.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub swap: Option<Swap>,
     /// How much it moves with the music; none = what its visual suits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub motion: Option<Motion>,
@@ -1600,7 +1662,7 @@ fn is_true(v: &bool) -> bool {
 
 impl Default for Layer {
     fn default() -> Self {
-        Self { visual: "scope".into(), enabled: false, opacity: 1.0, brightness: 0.0, blend: Blend::Add, key: LayerKey::default(), levelling: Levelling::Auto, matte: None, show: true, motion: None, band: AudioBand::default(), tint: LayerTint::default(), palette: PaletteSel::default(), modifiers: Vec::new(), director: EffectsDirector::default(), fold: LegacyFold::default(), params: serde_json::Map::new() }
+        Self { visual: "scope".into(), enabled: false, opacity: 1.0, brightness: 0.0, blend: Blend::Add, key: LayerKey::default(), levelling: Levelling::Auto, matte: None, show: true, mix_links: crate::links::FxLinks::default(), swap: None, motion: None, band: AudioBand::default(), tint: LayerTint::default(), palette: PaletteSel::default(), modifiers: Vec::new(), director: EffectsDirector::default(), fold: LegacyFold::default(), params: serde_json::Map::new() }
     }
 }
 
@@ -1848,10 +1910,13 @@ impl Settings {
     /// Mattes name layers by number: after layers move, `to(old)` gives
     /// where layer `old` (0-based) went, or None when it was removed (the
     /// matte goes with it).
-    pub fn renumber_mattes(&mut self, to: impl Fn(usize) -> Option<usize>) {
+    pub fn renumber_layer_refs(&mut self, to: impl Fn(usize) -> Option<usize>) {
         for l in &mut self.layers {
             if let Some(m) = l.matte {
                 l.matte = m.layer.checked_sub(1).and_then(&to).map(|k| Matte { layer: k + 1, ..m });
+            }
+            if let Some(s) = l.swap {
+                l.swap = s.with.checked_sub(1).and_then(&to).map(|k| Swap { with: k + 1, ..s });
             }
         }
     }

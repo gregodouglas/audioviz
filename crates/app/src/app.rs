@@ -562,7 +562,7 @@ impl Running {
         self.settings.layers.insert(to, l);
         self.director.move_layer(from, to);
         self.settings.editing = moved_to(self.settings.editing, from, to);
-        self.settings.renumber_mattes(|k| Some(moved_to(k, from, to)));
+        self.settings.renumber_layer_refs(|k| Some(moved_to(k, from, to)));
     }
 
     fn select_layer(&mut self, i: usize) {
@@ -592,7 +592,7 @@ impl Running {
         self.director.move_layer(i, MAX_LAYERS - 1);
         self.settings.layers.remove(i);
         // A matte from the removed layer goes with it.
-        self.settings.renumber_mattes(|k| if k == i { None } else if k > i { Some(k - 1) } else { Some(k) });
+        self.settings.renumber_layer_refs(|k| if k == i { None } else if k > i { Some(k - 1) } else { Some(k) });
         let e = self.settings.editing;
         self.settings.editing = if e > i { e - 1 } else { e.min(n - 2) };
         self.settings.solo = match self.settings.solo {

@@ -670,6 +670,10 @@ pub struct Director {
     quiet_for: f32,
     /// The analysis's drop count at the last frame (a new one is a cue).
     last_drops: u32,
+    /// The mix that moves (ADR-0008): layer links and swaps, stepped each
+    /// frame into the values drawn (the settings stay as set).
+    mixer: crate::mixing::Mixer,
+    live: [crate::mixing::LiveMix; MAX_LAYERS],
     pub last_cue: &'static str,
     pub last_error: Option<String>,
     /// The lab's view of a shared space (ADR-0003): the camera turned by
@@ -702,10 +706,13 @@ pub enum SpacePass {
 
 
 /// The opacity a slot is heading for: its own when it is on (and not
-/// soloed out), else zero.
-fn target_of(settings: &Settings, i: usize) -> f32 {
+/// soloed out), else zero. While the music drives its opacity (a link or
+/// a swap) the ramp heads for full and the live value multiplies it, so
+/// the music is not slowed by the slider's ramp.
+fn target_of(settings: &Settings, live: &[crate::mixing::LiveMix], i: usize) -> f32 {
     let l = settings.layer(i);
-    if l.enabled && !settings.solo.is_some_and(|k| k != i) { l.opacity.max(0.0) } else { 0.0 }
+    let driven = live.get(i).is_some_and(|m| m.opacity.is_some());
+    if l.enabled && !settings.solo.is_some_and(|k| k != i) { if driven { 1.0 } else { l.opacity.max(0.0) } } else { 0.0 }
 }
 
 /// Bottom layers lead a staggered fade and layer 1 (on top) comes last:
@@ -942,7 +949,7 @@ impl Director {
             let layer = settings.layer(i);
             if wanted(settings, i) {
                 layers.push(crate::visuals::make(&layer.visual, device, width, height, shaders)?);
-                slots.push(Slot::new(device, i, width, height, &layer, target_of(settings, i)));
+                slots.push(Slot::new(device, i, width, height, &layer, target_of(settings, &[], i)));
                 ids.push(layer.visual.clone());
             } else {
                 layers.push(Box::new(scene::Dormant::new(device)));
@@ -984,6 +991,8 @@ impl Director {
             last_track: None,
             quiet_for: 0.0,
             last_drops: 0,
+            mixer: Default::default(),
+            live: Default::default(),
             last_cue: "manual",
             last_error: None,
             camera_nudge: LAB_CAMERA,
@@ -1234,6 +1243,7 @@ impl Director {
     #[allow(clippy::too_many_arguments)]
     pub fn render(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, settings: &Settings, features: &FeatureFrame, points: &[[f32; 2]], sample_rate: u32, tint: [f32; 3], art: Option<[f32; 3]>, art_image: Option<&ArtImage>, art_id: u64, dt: f32, time: f32, auto_gain: f32, target: &wgpu::TextureView, exposure: &wgpu::TextureView, timer: &mut GpuTimer) {
         queue.write_buffer(&self.one_buf, 0, bytemuck::bytes_of(&LayerParams { opacity: 1.0, dt, gain: 1.0, mix: 1.0, ..Default::default() }));
+        self.live = self.mixer.step(settings, features, dt);
         // Levelling: with auto exposure on, each layer is brought to its own
         // dark-field mean before mixing, so opacity is the mix ratio and a dim
         // layer is not lost under a bright one.
@@ -1257,7 +1267,7 @@ impl Director {
                     entries.push((true, i, level));
                 }
             }
-            let to = target_of(settings, i);
+            let to = target_of(settings, &self.live, i);
             let slot = &mut self.slots[i];
             if !ready {
                 if let Some((secs, stagger)) = pending {
@@ -1280,9 +1290,9 @@ impl Director {
                 (None, None) => (FADE_SLIDER_S, 0.0),
             };
             slot.fade.aim(to, secs, delay);
-            let level = slot.fade.step(dt);
-            if level > 0.0 {
-                entries.push((false, i, level));
+            let fade = slot.fade.step(dt);
+            if fade > 0.0 {
+                entries.push((false, i, fade * self.live[i].opacity.unwrap_or(1.0)));
             }
         }
 
@@ -1316,7 +1326,7 @@ impl Director {
                 Entry::Layer(out, i, _) => (out, i),
                 Entry::Space => top.map_or((false, 0), |t| (t.0, t.1)),
             };
-            if out { self.outgoing[i].as_ref().expect("outgoing entry").layer.clone() } else { settings.layer(i) }
+            if out { self.outgoing[i].as_ref().expect("outgoing entry").layer.clone() } else { self.live[i].layer(settings, i) }
         };
         let layers_of: Vec<Layer> = stack.iter().map(entry_layer).collect();
         let pic_of = |s: usize| -> Option<(usize, f32, bool)> {
@@ -1328,7 +1338,7 @@ impl Director {
             // How far its fade has come (its level over its opacity): a
             // matte is whole once its layer is in, whatever its opacity.
             let level = entries.iter().find(|e| !e.0 && e.1 == s).map_or(0.0, |e| e.2);
-            let level = (level / settings.layer(s).opacity.max(1e-3)).min(1.0);
+            let level = if self.live[s].opacity.is_some() { self.slots[s].fade.level() } else { level / settings.layer(s).opacity.max(1e-3) }.min(1.0);
             let levelled = frame.level && (matches!(stack[k], Entry::Space) || settings.layer(s).levelling == Levelling::Auto);
             Some((k, level, levelled))
         };
@@ -1428,7 +1438,7 @@ impl Director {
                 let o = self.outgoing[i].as_mut().expect("outgoing entry");
                 (o.scene.as_mut(), &mut o.slot, o.layer.clone())
             } else {
-                (self.layers[i].as_mut(), &mut self.slots[i], settings.layer(i))
+                (self.layers[i].as_mut(), &mut self.slots[i], self.live[i].layer(settings, i))
             };
             let input = layer_input(fr, slot, &layer);
             let ctx = input.ctx(fr, slot, &layer);

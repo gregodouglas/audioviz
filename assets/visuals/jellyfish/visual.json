@@ -12,7 +12,7 @@
   "motion": "groove",
   "levelling": "bright",
   "items": 31881,
-  "variants": { "by": "species", "list": ["glass", "lion"] },
+  "variants": { "by": "species", "list": ["moon", "glass", "lion"] },
   "line": 30720,
   "params": [
     { "id": "species", "label": "Species", "type": "choice", "group": "Swarm", "options": ["Moon jelly", "Sea nettle", "Crystal jelly", "Atolla", "Comb jelly", "Lion's mane"], "values": ["moon", "nettle", "crystal", "atolla", "comb", "lion"], "default": "moon" },

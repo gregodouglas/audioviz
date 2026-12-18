@@ -145,6 +145,22 @@ fn jelly_skin(j: u32, n: u32, th: f32, inner: bool) -> BellPoint {
     let k = kind();
     let ripple = 0.05 * (noise(vec2<f32>(th * 7.0 + f32(j) * 13.0, groove_clock() * 0.6 + f32(j))) - 0.5);
     var p = bell_point(bell_of(k), profile(j, n), f32(n) / f32(RINGS), th, inner, select(ripple, 0.0, k == COMB));
+    if (k == MOON) {
+        // Periodic in azimuth so the two sides at the seam stay joined.
+        let a = th * TAU;
+        let t = groove_clock();
+        let seed = creature_hash(f32(j), 37.0) * TAU;
+        let s = f32(n) / f32(RINGS);
+        let drift = 0.027 * sin(3.0 * a + seed + 0.65 * t) + 0.013 * cos(5.0 * a - 0.7 * t)
+            + 0.008 * sin(11.0 * a - seed + t) + 0.004 * cos(21.0 * a + 2.0 * seed);
+        let oval = 0.033 * cos(2.0 * a + seed) + 0.012 * sin(5.0 * a - seed);
+        let scallop = 0.004 * sin(31.0 * a + seed + sin(7.0 * a + t)) * smoothstep(0.91, 1.0, s);
+        p.pos += vec3<f32>(cos(a) * oval, (drift - ripple) * s + scallop, sin(a) * oval) * s * s;
+        // Close the cut edge, including the roots on the underside.
+        if (inner && n == RINGS) {
+            p.pos += p.normal * bell_thickness(bell_of(MOON), 1.0);
+        }
+    }
     if (k == COMB) {
         // No strokes: a slow wobble runs down its waist instead.
         p.pos = vec3<f32>(p.pos.x, 0.0, p.pos.z) * (1.0 + 0.04 * sin(groove_clock() * 1.3 + f32(n) * 0.25)) + vec3<f32>(0.0, p.pos.y, 0.0);
@@ -162,6 +178,7 @@ struct SkinFrame {
     n: vec3<f32>,
     out: vec3<f32>,
     round: vec3<f32>,
+    curvature: vec2<f32>, // along profile and around bell (moon)
 };
 
 fn skin_frame(J: Jelly, j: u32, s: f32, th: f32) -> SkinFrame {
@@ -170,8 +187,10 @@ fn skin_frame(J: Jelly, j: u32, s: f32, th: f32) -> SkinFrame {
     let n0 = min(u32(x), RINGS - 1u);
     let t = x - f32(n0);
     let a0 = profile(j, max(n0, 1u) - 1u).z;
-    let a1 = profile(j, n0).z;
-    let a2 = profile(j, n0 + 1u).z;
+    let p1 = profile(j, n0);
+    let p2 = profile(j, n0 + 1u);
+    let a1 = p1.z;
+    let a2 = p2.z;
     let a3 = profile(j, n0 + 2u).z;
     let a = a1 + 0.5 * t * (a2 - a0 + t * (2.0 * a0 - 5.0 * a1 + 4.0 * a2 - a3 + t * (3.0 * (a1 - a2) + a3 - a0)));
     let ang = th * TAU;
@@ -183,6 +202,13 @@ fn skin_frame(J: Jelly, j: u32, s: f32, th: f32) -> SkinFrame {
     f.n = dir_to_world(J, vec3<f32>(n2.x * ca, n2.y, n2.x * sa));
     f.out = dir_to_world(J, vec3<f32>(t2.x * ca, t2.y, t2.x * sa));
     f.round = dir_to_world(J, vec3<f32>(-sa, 0.0, ca));
+    if (kind() == MOON) {
+        // Differentiate the same cubic used for the normal. The second
+        // principal curvature is the tilt of that normal over the radius.
+        let da = 0.5 * (a2 - a0 + t * (2.0 * (2.0 * a0 - 5.0 * a1 + 4.0 * a2 - a3)
+            + 3.0 * t * (3.0 * (a1 - a2) + a3 - a0)));
+        f.curvature = vec2<f32>(da, sin(a)) / max(vec2<f32>(length(p2.xy - p1.xy), mix(p1.x, p2.x, t)), vec2<f32>(0.001));
+    }
     return f;
 }
 

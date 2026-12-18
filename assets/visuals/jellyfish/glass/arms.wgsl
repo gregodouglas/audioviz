@@ -1,8 +1,12 @@
-// The glass species' oral arms (moon jelly, sea nettle, crystal jelly; the
+// The glass species' oral arms (sea nettle, crystal jelly; the
 // atolla and comb jelly have none): what the shared mesh and paint ask of
 // a variant.
 
-const CORNERS_J: u32 = 27078u;      // EXTRA_AT: nothing past the glow
+const SECTORS: u32 = 64u;
+const ARM_ACROSS: u32 = 8u;
+const ARM_SUB: u32 = 3u;
+const ARM_CORNERS: u32 = ARMS * (ARM_SEG - 1u) * ARM_SUB * ARM_ACROSS * 6u;
+const CORNERS_J: u32 = EXTRA_AT;
 
 // Their tentacles are the strands themselves.
 fn point(i: u32) -> LinePoint {
@@ -19,7 +23,7 @@ fn arms_vertex(j: u32, J: Jelly, cam: Camera, eye: vec3<f32>, l: u32, da: array<
     // An oral arm: a sheet along a smooth curve through its links (ARM_SUB
     // rows a link, so its outline does not kink at each link), folded into
     // a V that opens away from the axis, its lips ruffled and the whole arm
-    // twisting a little down its length. The lips of a moon jelly and a sea
+    // twisting a little down its length. The lips of a sea
     // nettle are frilled curtains: a row of frills along each edge,
     // modelled; the finer crenulation is painted.
     let quad = l / 6u;
@@ -31,20 +35,11 @@ fn arms_vertex(j: u32, J: Jelly, cam: Camera, eye: vec3<f32>, l: u32, da: array<
     let base = ARM0 + (j * ARMS + a) * ARM_SEG;
     // Catmull-Rom through the links either side of this row.
     let t = f32(row) / f32(ARM_SUB);
-    let k1 = min(u32(t), ARM_SEG - 2u);
-    let ft = t - f32(k1);
-    let p0 = item(base + max(k1, 1u) - 1u).xyz;
-    let p1 = item(base + k1).xyz;
-    let p2 = item(base + k1 + 1u).xyz;
-    let p3 = item(base + min(k1 + 2u, ARM_SEG - 1u)).xyz;
-    let c1 = p2 - p0;
-    let c2 = 2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3;
-    let c3 = 3.0 * (p1 - p2) + p3 - p0;
-    let at = p1 + 0.5 * ft * (c1 + ft * (c2 + ft * c3));
-    let dir = normalize(c1 + ft * (2.0 * c2 + 3.0 * ft * c3) + vec3<f32>(1e-6, 0.0, 0.0));
+    let curve = chain_curve(base, ARM_SEG, t);
+    let at = curve.pos;
+    let dir = curve.dir;
     let u = t / f32(ARM_SEG - 1u);
-    let moon = k == MOON;
-    let tha = ((f32(a) + select(0.5, 0.0, moon)) / f32(ARMS) + u * 0.08) * TAU;
+    let tha = ((f32(a) + 0.5) / f32(ARMS) + u * 0.08) * TAU;
     let radial = dir_to_world(J, vec3<f32>(cos(tha), 0.0, sin(tha)));
     // Which way the arm opens: out from the axis, square to the arm. The
     // radial direction with the arm's projected out fails as the arm swings
@@ -54,10 +49,8 @@ fn arms_vertex(j: u32, J: Jelly, cam: Camera, eye: vec3<f32>, l: u32, da: array<
     let round = dir_to_world(J, vec3<f32>(-sin(tha), 0.0, cos(tha)));
     let e_out = normalize(radial - dir * dot(radial, dir) + cross(round, dir) + vec3<f32>(0.0, 1e-6, 0.0));
     let e_side = cross(dir, e_out);
-    // A moon jelly's arm narrows a little and ends in a rounded tip.
-    let tip = sqrt(max(1.0 - pow(smoothstep(0.7, 1.0, u), 2.0), 0.0));
-    let width = sp.arm_w * radius(J) * P.arms * select(mix(1.0, 0.45, u), mix(1.0, 0.6, u) * max(tip, 0.12), moon);
-    let fold = select(0.25, 0.55, moon);
+    let width = sp.arm_w * radius(J) * P.arms * mix(1.0, 0.45, u);
+    let fold = 0.25;
     // The lips: a slow ruffle and a slower, irregular wave, strongest at the edges.
     let lip = x * x;
     // Each lip its own ruffle, so the two edges of an arm are not mirrors.
@@ -70,7 +63,6 @@ fn arms_vertex(j: u32, J: Jelly, cam: Camera, eye: vec3<f32>, l: u32, da: array<
     var frills = 0.0;
     var tall = 0.16;
     switch (k) {
-        case 0u: { frills = 5.0; }
         case 1u: { frills = 10.0; tall = 0.22; }
         default: {}
     }
@@ -78,9 +70,9 @@ fn arms_vertex(j: u32, J: Jelly, cam: Camera, eye: vec3<f32>, l: u32, da: array<
     if (frills > 0.0) {
         let edge = pow(smoothstep(0.5, 1.0, abs(x)), 2.0);
         let ph = u * TAU * frills + 1.0 * sin(u * TAU * 2.3 + f32(a) * 1.9 + sd) + sd * 2.1 + f32(a) * 1.3 + groove_clock() * 0.6;
-        frill = sin(ph) * edge * (tall + 0.1 * sin(u * 17.0 + f32(a) + sd)) * select(1.0, min(tip * 2.0, 1.0), moon);
+        frill = sin(ph) * edge * (tall + 0.1 * sin(u * 17.0 + f32(a) + sd));
     }
-    let wp = at + e_side * x * width + e_out * (abs(x) * fold + lip * ruffle * select(0.35, 0.4, moon) + frill) * width;
+    let wp = at + e_side * x * width + e_out * (abs(x) * fold + lip * ruffle * 0.35 + frill) * width;
     let wn = normalize(cross(dir, e_side + e_out * fold * sign(x)) + vec3<f32>(0.0, 1e-6, 0.0));
     let lit = key_light(wn, normalize(wp - eye));
     v.pos = clip_pos(cam, wp);
@@ -113,7 +105,7 @@ fn arm_look(J: Jelly, k: u32, u: f32, x: f32, face: f32, top: f32, fu: f32) -> v
     let c = mix(tone(ARMS_C, hue), tone(ORGANS, hue), 0.15 * (1.0 - u));
     let rim = fresnel(face, 2.0);
     // The lips: crinkled, irregular edges (each side its own), catching the
-    // light where they fold; a lace of fine folds in from them; a milky
+    // light where they fold; a milky
     // groove down the middle where the arm folds.
     let side = select(0.0, 9.0, x > 0.0);
     let fine = keep_detail(fu * 8.0);
@@ -121,12 +113,7 @@ fn arm_look(J: Jelly, k: u32, u: f32, x: f32, face: f32, top: f32, fu: f32) -> v
     let edge = 1.0 - abs(x) - 0.1 * crinkle * fine;
     let lip = smoothstep(0.13, 0.0, edge) * (0.45 + 0.8 * crinkle);
     let beads = mix(1.0, 0.6 + 0.6 * noise(vec2<f32>(u * 110.0, side + x * 3.0)), fine);
-    // (The lace only on the moon jelly: every arm pixel pays for it.)
-    var lace = 0.0;
-    if (k == MOON) {
-        lace = smoothstep(0.55, 0.05, edge) * (0.5 + 0.5 * noise(vec2<f32>(u * 70.0, x * 9.0 + side))) * 0.18 * fine;
-    }
-    let groove = thin_line(abs(x), 0.08, fu * 4.0) * 0.22 + lace;
+    let groove = thin_line(abs(x), 0.08, fu * 4.0) * 0.22;
     let tissue = 0.7 + 0.6 * fbm(vec2<f32>(u * 14.0, x * 2.5 + J.hue * 9.0), 3);
     var lips = 0.4;
     switch (k) {

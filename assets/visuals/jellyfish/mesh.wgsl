@@ -2,6 +2,9 @@
 // exumbrella, the inner subumbrella under the jelly, each RINGS x SECTORS
 // quads on the bell's profile), then its oral arms, then its glow in the
 // water, then whatever more its variant draws (from EXTRA_AT to CORNERS_J).
+// Moon ribbons store (distance, along, across, seed) and (view cosine,
+// normal y, relative depth, id). Its gonads use the same layout with an
+// angle around the tube for across. The other variants use the layout below.
 // The arms and the rest are the variant's (arms_vertex, extra_vertex: the
 // glass species' V-folded sheets; a lion's mane's mass's core, its mane's
 // sheets and its mass's lumps). What paint gets per corner:

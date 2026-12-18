@@ -1,0 +1,6 @@
+{
+  "when": ["moon"],
+  "parts": ["arms.wgsl", "fringe.wgsl", "organs.wgsl", "bell.wgsl"],
+  "line": 61440,
+  "triangles": 364440
+}

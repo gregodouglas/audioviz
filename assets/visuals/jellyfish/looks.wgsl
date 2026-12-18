@@ -17,6 +17,9 @@ struct Look {
     face: f32,       // how face on (1) or edge on (0) the eye sees it
     top: f32,        // how much it faces the light from above
     sheen: f32,      // the light above on its wet skin: glint, and glow through it
+    near: f32,       // facing the eye, signed (negative on the far side)
+    curvature: f32,  // curvature along the ray projected onto the skin
+    reflection: vec3<f32>, // direction the wet skin mirrors
     sky: f32,        // the bright water above as the skin mirrors it (sky_reflection)
     inner: bool,     // the subumbrella, under the jelly
     squeeze: f32,    // the stroke here
@@ -84,7 +87,12 @@ fn paint(f: MeshFragment) -> vec4<f32> {
         if (!L.inner) {
             wet = wet_normal(F, L.plan, s, fp, J.hue);
         }
-        L.face = abs(dot(F.n, ray));
+        L.near = -dot(F.n, ray);
+        let radial = dot(ray, F.out);
+        let around = dot(ray, F.round);
+        L.curvature = mix(F.curvature.y, F.curvature.x, radial * radial / max(radial * radial + around * around, 1e-5));
+        L.reflection = reflect(ray, wet);
+        L.face = abs(L.near);
         L.top = key_light(F.n, ray).x;
         L.sky = sky_reflection(wet, ray);
         L.sheen = glint_at(glint_cos(wet, ray), GLINT_SHARP) + through_light(ray) * fresnel(L.face, 1.5) * 0.6;

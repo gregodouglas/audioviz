@@ -11,6 +11,8 @@ audioviz is inspired by these visualizers and the people who made them. How the 
 | [audible-visuals](https://github.com/soniaboller/audible-visuals) | [Sonia Boller](https://github.com/soniaboller) | Apache-2.0 | its JavaScript |
 | [2D distance functions](https://iquilezles.org/articles/distfunctions2d/) | [Inigo Quilez](https://iquilezles.org) | MIT | the article |
 
+The moon jelly uses [Chris Wellons's lowbias32](https://github.com/skeeto/hash-prospector) (Unlicense) to seed the shader's tissue texture.
+
 Uberviz's halftone and colorify passes are three.js examples by alteredq (MIT).
 
 ## In audioviz

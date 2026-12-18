@@ -38,6 +38,9 @@ fn strand_root(j: u32, s: u32, n: u32) -> Root {
         return r;
     }
     var th = (f32(s) + 0.5) / f32(max(n, 1u));
+    if (k == MOON) {
+        th += 0.52 * (creature_hash(f32(s), f32(j) + 45.0) - 0.5) / f32(max(n, 1u));
+    }
     var node = RINGS;
     if (k == LION) {
         // Hair in eight clusters under the lobes, set in from the margin:
@@ -105,7 +108,14 @@ fn strand_step(i: u32) -> vec4<f32> {
     if (k == 0u) {
         return vec4<f32>(anchor, 0.0);
     }
-    let len = strand_length(s) * radius(J) / f32(SEG - 1u);
+    var reach = strand_length(s);
+    if (kd == MOON) {
+        // Neighbouring groups fan out or draw in together.
+        let arc = TAU * f32(s) / f32(max(n, 1u));
+        reach *= (0.74 + 0.23 * sin(arc * 7.0 + J.size * 11.0) + 0.16 * cos(arc * 3.0))
+            * (0.45 + 0.8 * creature_hash(f32(s), 33.0 + f32(j)));
+    }
+    let len = reach * radius(J) / f32(SEG - 1u);
     let fine = kd == LION || kd == MOON;
     let amp = 0.3 * P.sway * (0.5 + 0.5 * item(1u).y * music()) * select(1.0, 0.6, fine);
     let u = f32(k) / f32(SEG - 1u);
@@ -146,13 +156,16 @@ fn strand_step(i: u32) -> vec4<f32> {
         return vec4<f32>(anchor + rest * len * f32(k), 0.0);
     }
     let parent = item(i - 1u).xyz;
-    var rate = mix(4.0, 1.8, u);
     if (kd == MOON) {
-        rate = mix(4.5, 2.2, u);
+        // A link sees the previous frame's parent. Carry the links with their root
+        // or its travel is added to the strand length at every link on a
+        // fast stroke. Leave some drag for the water to sweep them back.
+        let drift = anchor - item(i - k).xyz;
+        let ease = 1.0 - exp(-dt * mix(6.5, 2.8, u));
+        let pos = chain_link(item(i).xyz + 0.74 * drift, parent + drift, rest, ease, len);
+        return vec4<f32>(pos, 0.0);
     }
-    if (kd == LION) {
-        rate = mix(2.4, 1.2, u);
-    }
+    let rate = select(mix(4.0, 1.8, u), mix(2.4, 1.2, u), kd == LION);
     return vec4<f32>(chain_link(item(i).xyz, parent, rest, 1.0 - exp(-dt * rate), len), 0.0);
 }
 
@@ -174,7 +187,8 @@ fn arm_step(i: u32) -> vec4<f32> {
     let mouth = profile(j, 0u).y - bell_thickness(bell_of(kd), 0.0) - 0.02;
     let rr = select(0.1, 0.05, moon);
     let anchor = to_world(J, vec3<f32>(rr * cos(th * TAU), mouth, rr * sin(th * TAU)));
-    let len = species_of(kd).arm_len * P.arms * radius(J) / f32(ARM_SEG - 1u);
+    let length_scale = select(1.0, 0.84 + 0.28 * creature_hash(f32(a), f32(j) + 36.0), moon);
+    let len = species_of(kd).arm_len * length_scale * P.arms * radius(J) / f32(ARM_SEG - 1u);
     if (j >= jelly_count() || len <= 0.0 || k == 0u) {
         return vec4<f32>(anchor, 0.0);
     }
@@ -186,7 +200,7 @@ fn arm_step(i: u32) -> vec4<f32> {
     let ph = f32(a) * 1.7 + f32(j) * 2.9;
     // (A lion's mane's heavy curtains billow less, and slower.)
     let wobble = (ex * sin(groove_clock() * 0.7 - f32(k) * 0.42 + ph) + ez * cos(groove_clock() * 0.55 - f32(k) * 0.33 + ph * 1.3)) * (0.25 + 0.5 * amp) * select(1.0, 0.3, lion);
-    var splay = select(0.3, 1.2, moon);
+    var splay = select(0.3, 2.35 - f32(k) * 0.115, moon);
     if (lion) {
         splay = 0.35;
     }
@@ -196,7 +210,29 @@ fn arm_step(i: u32) -> vec4<f32> {
     }
     let parent = item(i - 1u).xyz;
     let u = f32(k) / f32(ARM_SEG - 1u);
-    return vec4<f32>(chain_link(item(i).xyz, parent, rest, 1.0 - exp(-dt * mix(5.0, 1.5, u)), len), 0.0);
+    let drift = select(vec3<f32>(0.0), anchor - item(i - k).xyz, moon);
+    return vec4<f32>(chain_link(item(i).xyz + drift * 0.69, parent + drift, rest, 1.0 - exp(-dt * mix(5.0, 1.5, u)), len), 0.0);
+}
+
+// Position and tangent at fractional link t. Repeat the end points.
+struct ChainCurve {
+    pos: vec3<f32>,
+    dir: vec3<f32>,
+};
+
+fn chain_curve(base: u32, links: u32, t: f32) -> ChainCurve {
+    let k1 = min(u32(t), links - 2u);
+    let ft = t - f32(k1);
+    let p0 = item(base + max(k1, 1u) - 1u).xyz;
+    let p1 = item(base + k1).xyz;
+    let p2 = item(base + k1 + 1u).xyz;
+    let p3 = item(base + min(k1 + 2u, links - 1u)).xyz;
+    let c1 = p2 - p0;
+    let c2 = 2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3;
+    let c3 = 3.0 * (p1 - p2) + p3 - p0;
+    let at = p1 + 0.5 * ft * (c1 + ft * (c2 + ft * c3));
+    let dir = normalize(c1 + ft * (2.0 * c2 + 3.0 * ft * c3) + vec3<f32>(1e-6, 0.0, 0.0));
+    return ChainCurve(at, dir);
 }
 
 // ---------------------------------------------------------------- the line
@@ -245,10 +281,6 @@ fn strand_point(i: u32) -> LinePoint {
         }
         case 4u: {
             light *= 0.4;
-        }
-        case 0u: {
-            // A fringe of a hundred and sixty: each one faint, some fainter.
-            light *= 0.45 * (0.55 + 0.9 * creature_hash(f32(s), 26.0 + f32(j)));
         }
         default: {}
     }

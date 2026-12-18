@@ -7,6 +7,8 @@
 // near the bell and parting lower into folded lobes with ruffled edges; the
 // gonads end sooner. All of it slowly drifting.
 const MASS_AROUND: u32 = 64u;
+const SECTORS: u32 = 64u;
+const ARM_CORNERS: u32 = 8640u;
 const MASS_ALONG: u32 = 22u;        // MASS_AROUND * MASS_ALONG <= ARM_CORNERS / 6
 const MASS_REACH: f32 = 0.45;       // how much of the arms' length it hangs: most of a bell across
 const MASS_CORE: f32 = 0.35;        // the column's share of the mass's width: the billows are the rest

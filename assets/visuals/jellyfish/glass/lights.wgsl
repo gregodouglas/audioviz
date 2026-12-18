@@ -74,11 +74,8 @@ fn bell_look(J: Jelly, k: u32, L: Look) -> vec3<f32> {
         let stroke = shown(L_STROKE, tone(LIGHT, hue) * zone * pow(max(L.squeeze, 0.0), 1.5) * sp.stroke_light * 0.22);
         c += diffuse(stroke, STROKE_DIFFUSES, P.body);
     }
-    // Each species' own light (own_light). The moon jelly
-    // splits its own over several layers itself; the others' is their organs
-    // inside and their marks outside.
     var own = vec3<f32>(0.0);
-    if (k == MOON || layer_on(select(L_MARKS, L_ORGANS, L.inner))) {
+    if (layer_on(select(L_MARKS, L_ORGANS, L.inner))) {
         own = own_light(J, k, L);
     }
     return (c * P.body + own * P.light) * cut;
@@ -105,135 +102,8 @@ fn own_light(J: Jelly, k: u32, L: Look) -> vec3<f32> {
         case 1u: { return nettle_light(J, L); }
         case 2u: { return crystal_light(J, L); }
         case 3u: { return atolla_light(J, L); }
-        case 4u: { return comb_light(J, L); }
-        default: { return moon_light(J, L); }
+        default: { return comb_light(J, L); }
     }
-}
-
-// Moon jelly. Outer skin: warts (clusters of stinging cells) and the eight
-// rhopalia, bright beads in the notches that sparkle on the hi-hats. Inner
-// skin, what shows through the glass: the stomach, four horseshoe gonads of
-// lumpy folded tissue (breathing with the bass), sixteen radial canals (the
-// eight under the rhopalia forking three times on the way out) joining the
-// ring canal, and the fine striation of the swimming muscle.
-fn moon_light(J: Jelly, L: Look) -> vec3<f32> {
-    let hue = hue_of(J);
-    let body = tone(BODY, hue);
-    let seed = vec2<f32>(J.hue * 13.0, J.hue * 7.0);
-    let s = L.s;
-    let ang = L.th * TAU;
-    // Luminescence swells and ebbs: loud music brightens it less and less.
-    let glow = soft(J.glow);
-    let flash = soft(flash_of(J));
-    if (!L.inner) {
-        // The warts (clusters of stinging cells): tiny, uneven in size and
-        // light, few near the crown and thicker toward the margin.
-        let w = cells(L.plan * 70.0 + seed, 1.0, 0.0);
-        let size = 0.06 + 0.08 * fract(w.z * 7.3);
-        let many = mix(0.85, 0.35, smoothstep(0.2, 0.9, s));
-        let wart = smoothstep(size, size * 0.3, w.x) * step(many, w.z) * (0.4 + 0.6 * fract(w.z * 13.1)) * keep_detail(L.fp * 70.0);
-        var c = shown(L_MARKS, mix(body, vec3<f32>(1.0), 0.3) * wart * 0.07);
-        let x = fract(L.th * 8.0);
-        let d = vec2<f32>(min(x, 1.0 - x) / 8.0 * TAU * s, 1.0 - s - 0.02);
-        let rh = max(exp(-dot(d, d) / (0.012 * 0.012)) - 0.02, 0.0);
-        // Each rhopalium's pigment spot (warm, small) and the hood of jelly
-        // over its notch, a faint arc just inside it.
-        let spot = exp(-dot(d - vec2<f32>(0.0, 0.006), d - vec2<f32>(0.0, 0.006)) / (0.004 * 0.004));
-        // (Its own warm pigment on a natural body; the palette's light otherwise.)
-        let pigment = select(tone(LIGHT, hue), vec3<f32>(1.0, 0.55, 0.25), natural_bodies() > 0.5);
-        c += shown(L_MARKS, pigment * spot * 0.25 * (1.0 + glow));
-        c += shown(L_MARKS, body * thin_line(abs(length(d) - 0.03), 0.003, L.fp) * smoothstep(0.0, 0.01, d.y + 0.01) * 0.12);
-        c += diffuse(shown(L_MARKS, mix(tone(LIGHT, hue), vec3<f32>(1.0), 0.5) * rh * (1.0 + 1.2 * glow + 2.5 * flash)), POINTS_DIFFUSE, params().light);
-        return c;
-    }
-    let gon = tone(ORGANS, hue);
-    let canal = mix(body, gon, 0.2) + vec3<f32>(0.1);
-    let q = L.plan;
-    let fq = L.fp;
-    var c = vec3<f32>(0.0);
-    // The stomach in the middle: four lobes (the gastric pouches) reaching
-    // toward the gonads, a faint milky fill inside a clearer outline.
-    let lobe = 0.13 * (1.0 + 0.35 * cos(ang * 4.0 - 3.14159));
-    let sd = s - lobe;
-    c += shown(L_ORGANS, mix(body, gon, 0.4) * (smoothstep(0.0, -0.06, sd) * 0.05 + thin_line(abs(sd), 0.004, fq) * 0.16));
-    // The gonads: four horseshoes round the stomach, open toward the middle.
-    // Each is a thick ribbon of milky tissue folded on itself: a soft tube
-    // across (fullest along its middle, a fine rim at each edge), its inner
-    // edge ruffled into a frill, lumpy along its length; under each, the
-    // round mouth of its subgenital pit.
-    var g = 0.0;
-    var rims = 0.0;
-    var fil = 0.0;
-    var pits = 0.0;
-    for (var n = 0u; n < 4u; n++) {
-        let a = (f32(n) + 0.5) * 1.5708;
-        let dir = vec2<f32>(cos(a), sin(a));
-        let off = q - dir * 0.3;
-        let l = length(off);
-        let round = atan2(off.y, off.x);
-        let open = smoothstep(-0.8, -0.45, dot(off / max(l, 1e-4), dir));
-        let ring = 0.105 + 0.02 * (noise(vec2<f32>(round * 1.5, f32(n) * 7.0)) - 0.5);
-        let frill = 0.008 * sin(round * 34.0 + 6.0 * noise(off * 22.0 + f32(n))) * (0.4 + 0.6 * noise(off * 30.0 + 3.0));
-        let half = select(0.032, 0.032 + frill, l < ring);
-        let t = (l - ring) / half;
-        let aa = fq / half;
-        let band = smoothstep(1.0 + aa, 1.0 - aa, abs(t));
-        let tube = sqrt(max(1.0 - t * t, 0.0));
-        g += band * (0.3 + 0.7 * tube) * open;
-        // The gastric filaments: a row of fine beads along the inner side.
-        fil += smoothstep(0.3, 0.0, abs(t + 0.55)) * pow(0.5 + 0.5 * sin(round * 44.0 + f32(n) * 2.0), 6.0) * open * keep_detail(fq * 120.0);
-        rims += thin_line(abs(abs(t) - 0.9) * half, 0.003, fq) * open;
-        pits += thin_line(abs(length(off) - 0.05), 0.004, fq);
-    }
-    c += shown(L_ORGANS, mix(body, vec3<f32>(1.0), 0.3) * pits * 0.1);
-    let lumps = cells(q * 70.0 + seed, 1.0, V.time * 0.2);
-    let lumpy = mix(0.65, 1.15, smoothstep(0.0, 0.18, lumps.y - lumps.x));
-    let grain = mix(1.0, lumpy * (0.75 + 0.5 * fbm(q * 40.0, 3)), keep_detail(fq * 70.0));
-    let milky = mix(gon, vec3<f32>(1.0), 0.35);
-    c += diffuse(shown(L_ORGANS, (milky * g * grain * 0.5 + gon * rims * 0.4 + mix(gon, vec3<f32>(1.0), 0.6) * fil * 0.35) * (0.55 + glow * 1.3)), ORGANS_DIFFUSE, params().light);
-    // Sixteen radial canals from the stomach out to the ring canal. The
-    // eight under the rhopalia and between them (per- and interradial)
-    // branch again and again on the way out, each branch wandering its own
-    // way, into a fan of fine twigs that join the ring canal; the eight
-    // between those (adradial) run out unbranched.
-    let span = smoothstep(0.14, 0.2, s) * smoothstep(0.95, 0.92, s);
-    let u8 = L.th * 8.0;
-    let k8 = floor(u8 + 0.5);
-    var x = (u8 - k8) / 8.0 * TAU * s + (noise(vec2<f32>(s * 9.0, k8 * 3.7)) - 0.5) * 0.02;
-    var w = 0.0055;
-    var branch = 0.0;
-    var starts = array<f32, 4>(0.36, 0.52, 0.66, 0.78);
-    var spreads = array<f32, 4>(0.1, 0.055, 0.03, 0.016);
-    for (var lvl = 0u; lvl < 4u; lvl++) {
-        let grow = smoothstep(starts[lvl], starts[lvl] + 0.12, s);
-        let jitter = 0.75 + 0.5 * hash21(vec2<f32>(k8 * 7.0 + branch, f32(lvl)));
-        branch = branch * 2.0 + select(0.0, 1.0, x > 0.0);
-        x = abs(x) - spreads[lvl] * jitter * grow;
-        x += (noise(vec2<f32>(s * 5.0, branch * 3.1 + k8 * 11.0)) - 0.5) * 0.006 * grow;
-        w *= mix(1.0, 0.8, grow);
-    }
-    var canals = thin_line(abs(x), w, fq) * span;
-    let xa = (fract(u8) - 0.5) / 8.0 * TAU * s + (noise(vec2<f32>(s * 9.0, k8 * 5.3 + 2.0)) - 0.5) * 0.02;
-    canals += thin_line(abs(xa), 0.005, fq) * span * mix(1.0, 0.7, s);
-    canals += thin_line(abs(s - 0.93), 0.005, L.fs) * 0.8;
-    c += shown(L_CANALS, canal * canals * (0.2 + 0.15 * glow));
-    // The fringe's roots: a bead where each of the hundred and sixty
-    // tentacles leaves the margin.
-    let bx = abs(fract(L.th * 160.0 + 0.5) - 0.5) / 160.0 * TAU * s;
-    let bulbs = thin_line(length(vec2<f32>(bx, 1.0 - s - 0.012)), 0.006, fq);
-    c += shown(L_MARKS, tone(STRANDS_C, hue) * bulbs * 0.25 * (0.4 + 0.6 * hash21(vec2<f32>(floor(L.th * 160.0 + 0.5), J.hue * 3.0))));
-    // The swimming muscle: a fine, broken striation in the outer bell, its
-    // fibres short and wavering, so it reads as tissue, not as rings. It
-    // brightens only a little on the squeeze (the stroke's light is the
-    // soft glow in bell_look); lit hoops looked like a grid.
-    let freq = 90.0;
-    let warp = (noise(vec2<f32>(L.th * 40.0, s * 6.0) + seed) - 0.5) * 0.012;
-    let fibres = smoothstep(0.35, 0.75, noise(vec2<f32>(L.th * 260.0, s * 30.0) + seed));
-    let even = 0.4 + 1.2 * fbm(vec2<f32>(s * 25.0, L.th * 9.0) + seed, 2);
-    let bands = mix(pow(0.5 + 0.5 * cos((s + warp) * TAU * freq), 6.0) * even * fibres, 0.12, clamp(L.fs * freq * 1.5, 0.0, 1.0));
-    let zone = smoothstep(0.4, 0.5, s) * smoothstep(0.92, 0.85, s);
-    c += shown(L_STROKE, body * bands * zone * (0.01 + 0.025 * max(L.squeeze, 0.0)));
-    return c;
 }
 
 // Sea nettle's sixteen stripes, 0..1: radiating from the crown, widening

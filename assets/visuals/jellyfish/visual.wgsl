@@ -26,7 +26,7 @@
 //   species.wgsl   the six species: body, bell, colours, how they light
 //   swim.wgsl      a jelly's state and its frame: strokes, swimming, steering,
 //                  its light, its bell's profile, its glow in the water
-//   body.wgsl      tentacles, hair and oral arms (chains), the tentacle line
+//   body.wgsl      tentacles, hair and oral arms (chains), curve sampling
 //   mesh.wgsl      the triangles: the bell's two skins and the arms
 //   looks.wgsl     how every part looks (paint): the shared look, and each
 //                  species' own organs and light
@@ -56,30 +56,19 @@
 //   GROOVE              the groove clock, what everything that waves runs
 //                       on: (seconds, quickening with the music; a soft beat,
 //                       0, 0)
-// The glass species' line point i is strand link STRAND0 + i; a lion's
-// mane's line is its hair, about a thousand a jelly following its strands
-// (lion/hair.wgsl). Triangles per jelly: the bell's
-// outer skin (exumbrella) and inner skin (subumbrella), each RINGS x SECTORS
-// quads, then the arms (ARM_CORNERS: the glass species' sheets, ARM_SEG - 1
-// links of ARM_SUB rows, ARM_ACROSS quads across each, folded into a V; a
-// lion's mane's mass), then its glow in the water (one quad facing the
-// eye), then what more its variant draws, to CORNERS_J (a lion's mane's
-// sheets of hair).
 //
-// Two variants (ADR-0005), picked by Species: glass/ (moon jelly, sea
-// nettle, crystal jelly, atolla, comb jelly) and lion/ (the lion's mane).
-// Everything in this folder is shared; each variant's folder defines
-// CORNERS_J and what the shared code asks of it: arms_vertex and
-// extra_vertex (mesh.wgsl), arm_paint, extra_paint, bell_cover, body_colour,
-// bell_pigment and own_light (looks.wgsl).
+// Variants (ADR-0005): moon/ (moon jelly), glass/ (nettle, crystal,
+// atolla, comb), lion/ (lion's mane). Each supplies a triangle budget
+// (SECTORS, ARM_CORNERS, CORNERS_J), arm and extra vertices and paint,
+// bell_shade and a line. See mesh.wgsl for drawing order. Glass uses
+// one line point per strand link, moon draws a curve through the links,
+// lion draws many hairs per strand.
 
 const MAX_J: u32 = 12u;
 const STRANDS: u32 = 160u;
 const SEG: u32 = 16u;
 const ARMS: u32 = 4u;
 const ARM_SEG: u32 = 16u;
-const ARM_ACROSS: u32 = 8u;
-const ARM_SUB: u32 = 3u;            // rows of an arm's sheet per link (a smooth curve through the links)
 const JELLY0: u32 = 4u;
 const STRAND0: u32 = 64u;           // JELLY0 + 5 * MAX_J
 const ARM0: u32 = 30784u;           // STRAND0 + MAX_J * STRANDS * SEG
@@ -89,12 +78,10 @@ const SNOW0: u32 = 31876u;          // HALO0 + 2 * MAX_J
 const GROOVE: u32 = 31880u;         // SNOW0 + 4
 const RINGS: u32 = 24u;
 const NODES: u32 = 25u;             // RINGS + 1
-const SECTORS: u32 = 64u;
-const SHELL_CORNERS: u32 = 9216u;   // RINGS * SECTORS * 2 * 3
-const BELL_CORNERS: u32 = 18432u;   // two skins
-const ARM_CORNERS: u32 = 8640u;     // ARMS * (ARM_SEG - 1) * ARM_SUB * ARM_ACROSS * 2 * 3
-const HALO_AT: u32 = 27072u;        // BELL_CORNERS + ARM_CORNERS
-const EXTRA_AT: u32 = 27078u;       // HALO_AT + one quad; the variant's CORNERS_J ends a jelly
+const SHELL_CORNERS: u32 = RINGS * SECTORS * 6u;
+const BELL_CORNERS: u32 = SHELL_CORNERS * 2u;
+const HALO_AT: u32 = BELL_CORNERS + ARM_CORNERS;
+const EXTRA_AT: u32 = HALO_AT + 6u;
 // A bell's radius at size 1 (world units).
 const BELL_R: f32 = 0.2;
 

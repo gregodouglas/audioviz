@@ -219,6 +219,7 @@ visuals/jellyfish/looks.wgsl 34fac7b061503772
 visuals/jellyfish/looks.wgsl 357905f57ba16caf
 visuals/jellyfish/looks.wgsl 3c318c9d2b0f8e75
 visuals/jellyfish/looks.wgsl 3ef545fdfd68a258
+visuals/jellyfish/looks.wgsl 505c8fbb71c880c5
 visuals/jellyfish/looks.wgsl 65e34cbc373479c2
 visuals/jellyfish/looks.wgsl 70788d5c56314c11
 visuals/jellyfish/looks.wgsl a4507a3661fe2695
@@ -232,6 +233,7 @@ visuals/jellyfish/mesh.wgsl 56b75b037f67f5b1
 visuals/jellyfish/mesh.wgsl 6c537712c0e03fe5
 visuals/jellyfish/mesh.wgsl 74c2095b40ab00e1
 visuals/jellyfish/mesh.wgsl 7589d8ed6e35062f
+visuals/jellyfish/mesh.wgsl 84a9904f37a822e9
 visuals/jellyfish/mesh.wgsl 8a06491a9b9f8fa6
 visuals/jellyfish/mesh.wgsl 91a84eb9987d7988
 visuals/jellyfish/mesh.wgsl 9c3b587eca3dadbf
@@ -242,8 +244,10 @@ visuals/jellyfish/mesh.wgsl d96d81f70e5eee56
 visuals/jellyfish/mesh.wgsl f3f54eee7c8beddf
 visuals/jellyfish/moon/arms.wgsl 7896db9e6b37f035
 visuals/jellyfish/moon/bell.wgsl 2c8097bd29deca2a
+visuals/jellyfish/moon/bell.wgsl 6f61fcf6342e259a
 visuals/jellyfish/moon/fringe.wgsl a77f0bfb0eefdd98
 visuals/jellyfish/moon/organs.wgsl 45acd2e66923098e
+visuals/jellyfish/moon/variant.json 66261d0d829ce9b3
 visuals/jellyfish/moon/variant.json 73e8ac09fc9fd412
 visuals/jellyfish/species.wgsl 21c6e705bf7bde7b
 visuals/jellyfish/species.wgsl 2bae2918f98593fa
@@ -266,6 +270,7 @@ visuals/jellyfish/swim.wgsl 4d1c34c4faa03498
 visuals/jellyfish/swim.wgsl 5acfed623db94743
 visuals/jellyfish/swim.wgsl b966ed0e1fde2bec
 visuals/jellyfish/swim.wgsl dafc2147e57a4802
+visuals/jellyfish/tank.wgsl 1bc8759204eecf35
 visuals/jellyfish/tank.wgsl 5ac1745f4ed984da
 visuals/jellyfish/tank.wgsl 92296970a092fb83
 visuals/jellyfish/tank.wgsl ac8fa45963941546

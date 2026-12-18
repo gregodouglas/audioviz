@@ -110,8 +110,7 @@ struct SpaceOut {
     @location(1) light: vec4<f32>,
 };
 
-@fragment
-fn fs_space(in: VsOut) -> SpaceOut {
+fn line_space(in: VsOut) -> SpaceOut {
     let c = line_light(in);
     var o: SpaceOut;
     o.colour = vec4<f32>(c, 1.0);
@@ -119,4 +118,14 @@ fn fs_space(in: VsOut) -> SpaceOut {
     let lit = dot(c, vec3<f32>(1.0)) > 0.0 && in.depth > 0.0;
     o.light = vec4<f32>(0.0, 0.0, 0.0, select(LIGHT_FAR, in.depth, lit));
     return o;
+}
+
+@fragment
+fn fs_space(in: VsOut) -> SpaceOut {
+    return line_space(in);
+}
+
+@fragment
+fn fs_space_split(in: VsOut) -> SplitOut {
+    return split_light(line_space(in), in.pos.xy, in.depth);
 }

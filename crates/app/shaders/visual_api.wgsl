@@ -165,7 +165,7 @@ fn vs_main(@builtin(vertex_index) vi: u32) -> FsIn {
 // Arrays of vec4 are indexed directly (component by a runtime index),
 // which is much cheaper in a loop than picking through a switch.
 fn param(i: u32) -> f32 {
-    let k = min(i, 23u);
+    let k = min(i, 31u);
     return V.p[k / 4u][k % 4u];
 }
 
@@ -621,8 +621,8 @@ const LIGHT_FAR: f32 = 50.0;
 
 // Where shade()'s light is, as distance from the eye along the view, in a
 // shared space (the far plane unless it calls this). Triangles and the line
-// give theirs from where they are. Nothing reads light depth yet; depth of
-// field and refraction will.
+// give theirs from where they are. This separates light in front of the
+// nearest lens from light behind it.
 var<private> depth_out: f32 = LIGHT_FAR;
 
 fn write_depth(z: f32) {

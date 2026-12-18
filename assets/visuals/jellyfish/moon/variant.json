@@ -2,5 +2,9 @@
   "when": ["moon"],
   "parts": ["arms.wgsl", "fringe.wgsl", "organs.wgsl", "bell.wgsl"],
   "line": 61440,
-  "triangles": 364440
+  "triangles": 364440,
+  "lens_triangles": 147456,
+  "params": [
+    { "id": "refraction", "label": "Refraction", "group": "Light", "min": 0.0, "max": 2.0, "default": 1.0, "decimals": 2, "help": "How strongly the curved bell bends and filters the light behind it, including its own organs. In a shared space only." }
+  ]
 }

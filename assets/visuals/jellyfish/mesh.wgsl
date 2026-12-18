@@ -68,17 +68,7 @@ fn vertex(vi: u32) -> MeshVertex {
     var db = array<u32, 6>(0u, 0u, 1u, 0u, 1u, 1u);
     let c6 = (tri % 2u) * 3u + corner;
     if (l < BELL_CORNERS) {
-        let shell = l / SHELL_CORNERS;
-        let quad = (l % SHELL_CORNERS) / 6u;
-        let n = quad / SECTORS + da[c6];
-        let th = f32(quad % SECTORS + db[c6]) / f32(SECTORS);
-        let sk = jelly_skin(j, n, th, shell == 1u);
-        let wp = to_world(J, sk.pos);
-        v.pos = clip_pos(cam, wp);
-        v.data = vec4<f32>(0.0, 0.0, 0.0, f32(j) + 0.5 + PART_INNER * f32(shell));
-        let plan = f32(n) / f32(RINGS) * vec2<f32>(cos(th * TAU), sin(th * TAU));
-        v.colour = vec4<f32>(to_camera(cam, wp).z, profile(j, n).w, plan);
-        return v;
+        return bell_vertex(j, J, cam, l, da[c6], db[c6]);
     }
     // The cover pass (a variant that covers) draws the bells, the arms and
     // what of its own the variant says covers (extra_vertex): the glow is light.
@@ -108,4 +98,20 @@ fn vertex(vi: u32) -> MeshVertex {
         return v;
     }
     return arms_vertex(j, J, cam, eye, l - BELL_CORNERS, da, db, c6);
+}
+
+// Also used to draw just the refracting surface of a bell.
+fn bell_vertex(j: u32, J: Jelly, cam: Camera, l: u32, dn: u32, dth: u32) -> MeshVertex {
+    var v: MeshVertex;
+    let shell = l / SHELL_CORNERS;
+    let quad = (l % SHELL_CORNERS) / 6u;
+    let n = quad / SECTORS + dn;
+    let th = f32(quad % SECTORS + dth) / f32(SECTORS);
+    let sk = jelly_skin(j, n, th, shell == 1u);
+    let wp = to_world(J, sk.pos);
+    v.pos = clip_pos(cam, wp);
+    v.data = vec4<f32>(0.0, 0.0, 0.0, f32(j) + 0.5 + PART_INNER * f32(shell));
+    let plan = f32(n) / f32(RINGS) * vec2<f32>(cos(th * TAU), sin(th * TAU));
+    v.colour = vec4<f32>(to_camera(cam, wp).z, profile(j, n).w, plan);
+    return v;
 }

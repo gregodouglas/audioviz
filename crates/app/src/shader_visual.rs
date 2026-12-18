@@ -195,6 +195,9 @@ struct Manifest {
     /// a cover pass draws first and writes depth.
     #[serde(default)]
     covers: bool,
+    /// A subset of its triangles that bend light in a shared space.
+    #[serde(default)]
+    lens_triangles: u32,
     /// Its variants (read by `load`, which builds each).
     #[serde(default)]
     #[allow(dead_code)]
@@ -290,6 +293,7 @@ pub struct ShaderDef {
     pub variant: String,
     /// Its triangles cover what is behind them in a shared space ("covers").
     pub covers: bool,
+    pub lens_triangles: u32,
 }
 
 /// Libraries a visual may put in front of its code with "uses": (name,
@@ -387,7 +391,7 @@ fn load(json: &str, read: impl Fn(&str) -> Option<String>, dir: Option<PathBuf>)
         let mut merged = base.clone();
         let Some(m) = merged.as_object_mut() else { return Err("visual.json: not an object".into()) };
         m.remove("variants");
-        for key in ["items", "line", "line_count", "triangles", "layers", "covers"] {
+        for key in ["items", "line", "line_count", "triangles", "layers", "covers", "lens_triangles"] {
             if let Some(x) = v.get(key) {
                 m.insert(key.into(), x.clone());
             }
@@ -559,7 +563,15 @@ fn parse(json: &str, wgsl: &str, dir: Option<PathBuf>) -> Result<ShaderDef, Stri
     if m.covers && (m.triangles == 0 || !m.space) {
         return Err("visual.json: \"covers\" needs triangles and \"space\": true (they cover in a shared space)".into());
     }
-    Ok(ShaderDef { variant_by: String::new(), variants: Vec::new(), variant: String::new(), covers: m.covers, id: m.id, name: m.name, short, summary: m.summary, credit: m.credit, hint: m.hint, params: m.params, feedback: m.feedback, items: m.items, line: m.line, line_count: m.line_count, shade: defines(wgsl, "shade"), beam: m.line_style == "beam", triangles: m.triangles, pictures: m.pictures.clone(), paint: defines(wgsl, "paint"), band_waveform: m.band_waveform, trail: m.trail, uses: m.uses, level_bright: m.levelling == "bright", antialias: m.antialias && m.triangles > 0, space: m.space, camera: defines(wgsl, "camera"), glow: calls(wgsl, "write_glow"), layers: m.layers, motion, wgsl: wgsl.to_string(), dir })
+    if m.lens_triangles > m.triangles || (m.lens_triangles > 0 && !m.space) {
+        return Err("visual.json: \"lens_triangles\" needs \"space\": true and cannot exceed \"triangles\"".into());
+    }
+    for name in ["lens_vertex", "lens"] {
+        if defines(wgsl, name) != (m.lens_triangles > 0) {
+            return Err(format!("visual.json: \"lens_triangles\" and fn {name} in visual.wgsl go together"));
+        }
+    }
+    Ok(ShaderDef { lens_triangles: m.lens_triangles, variant_by: String::new(), variants: Vec::new(), variant: String::new(), covers: m.covers, id: m.id, name: m.name, short, summary: m.summary, credit: m.credit, hint: m.hint, params: m.params, feedback: m.feedback, items: m.items, line: m.line, line_count: m.line_count, shade: defines(wgsl, "shade"), beam: m.line_style == "beam", triangles: m.triangles, pictures: m.pictures.clone(), paint: defines(wgsl, "paint"), band_waveform: m.band_waveform, trail: m.trail, uses: m.uses, level_bright: m.levelling == "bright", antialias: m.antialias && m.triangles > 0, space: m.space, camera: defines(wgsl, "camera"), glow: calls(wgsl, "write_glow"), layers: m.layers, motion, wgsl: wgsl.to_string(), dir })
 }
 
 // ------------------------------------------------------------ values
@@ -689,19 +701,75 @@ impl ShaderDef {
         // rgb the glow, alpha where the light is (the view depth, kept
         // nearest by the pipeline's Min blend; far where nothing is lit).
         if self.space {
-            prepare.push_str("\nstruct SpaceOut {\n    @location(0) colour: vec4<f32>,\n    @location(1) light: vec4<f32>,\n};\n\nfn space_light(c: vec3<f32>, depth: f32) -> vec4<f32> {\n    let g = select(vec3<f32>(0.0), max(glow_out, vec3<f32>(0.0)), all(glow_out == glow_out)) * V.space.y;\n    let lit = dot(c + g, vec3<f32>(1.0)) > 0.0 && depth > 0.0;\n    return vec4<f32>(g, select(LIGHT_FAR, depth, lit));\n}\n\n@fragment\nfn fs_space(in: FsIn) -> SpaceOut {\n    let c = shade(in.uv);\n    var o: SpaceOut;\n    o.colour = vec4<f32>(select(vec3<f32>(0.0), max(c, vec3<f32>(0.0)), all(c == c)) * V.space.y, 1.0);\n    o.light = space_light(o.colour.rgb, depth_out);\n    return o;\n}\n");
+            prepare.push_str("\nstruct SpaceOut {\n    @location(0) colour: vec4<f32>,\n    @location(1) light: vec4<f32>,\n};\n\nfn space_light(c: vec3<f32>, depth: f32) -> vec4<f32> {\n    let g = select(vec3<f32>(0.0), max(glow_out, vec3<f32>(0.0)), all(glow_out == glow_out)) * V.space.y;\n    let lit = dot(c + g, vec3<f32>(1.0)) > 0.0 && depth > 0.0;\n    return vec4<f32>(g, select(LIGHT_FAR, depth, lit));\n}\n\nfn picture_space(in: FsIn) -> SpaceOut {\n    let c = shade(in.uv);\n    var o: SpaceOut;\n    o.colour = vec4<f32>(select(vec3<f32>(0.0), max(c, vec3<f32>(0.0)), all(c == c)) * V.space.y, 1.0);\n    o.light = space_light(o.colour.rgb, depth_out);\n    return o;\n}\n");
+            prepare.push_str(shaders.raw("visual_split.wgsl"));
+            prepare.push_str("
+@fragment
+fn fs_space(in: FsIn) -> SpaceOut {
+    return picture_space(in);
+}
+
+@fragment
+fn fs_space_split(in: FsIn) -> SplitOut {
+    let o = picture_space(in);
+    return split_light(o, in.pos.xy, depth_out);
+}
+");
             if self.triangles > 0 {
                 let paint = if self.paint { "paint(f)" } else { "f.colour" };
                 prepare.push_str(&format!(
-                    "\nstruct MeshSpaceOut {{\n    @builtin(position) clip: vec4<f32>,\n    @location(0) colour: vec4<f32>,\n    @location(1) data: vec4<f32>,\n    @location(2) depth: f32,\n}};\n\n@vertex\nfn vs_mesh_space(@builtin(vertex_index) vi: u32) -> MeshSpaceOut {{\n    let m = mesh_out(vi);\n    return MeshSpaceOut(m.clip, m.colour, m.data, m.clip.w);\n}}\n\n@fragment\nfn fs_mesh_space(m: MeshSpaceOut) -> SpaceOut {{\n    var f: MeshFragment;\n    f.colour = m.colour;\n    f.data = m.data;\n    f.pixel = m.clip.xy;\n    let c = {paint};\n    var o: SpaceOut;\n    o.colour = select(vec4<f32>(0.0), vec4<f32>(max(c.rgb, vec3<f32>(0.0)), clamp(c.a, 0.0, 1.0)) * V.space.y, all(c == c));\n    o.light = space_light(o.colour.rgb, m.depth);\n    return o;\n}}\n"
+                    "\nstruct MeshSpaceOut {{\n    @builtin(position) clip: vec4<f32>,\n    @location(0) colour: vec4<f32>,\n    @location(1) data: vec4<f32>,\n    @location(2) depth: f32,\n}};\n\n@vertex\nfn vs_mesh_space(@builtin(vertex_index) vi: u32) -> MeshSpaceOut {{\n    let m = mesh_out(vi);\n    return MeshSpaceOut(m.clip, m.colour, m.data, m.clip.w);\n}}\n\nfn mesh_space(m: MeshSpaceOut) -> SpaceOut {{\n    var f: MeshFragment;\n    f.colour = m.colour;\n    f.data = m.data;\n    f.pixel = m.clip.xy;\n    let c = {paint};\n    var o: SpaceOut;\n    o.colour = select(vec4<f32>(0.0), vec4<f32>(max(c.rgb, vec3<f32>(0.0)), clamp(c.a, 0.0, 1.0)) * V.space.y, all(c == c));\n    o.light = space_light(o.colour.rgb, m.depth);\n    return o;\n}}\n"
                 ));
+                prepare.push_str("
+@fragment
+fn fs_mesh_space(m: MeshSpaceOut) -> SpaceOut {
+    return mesh_space(m);
+}
+
+@fragment
+fn fs_mesh_space_split(m: MeshSpaceOut) -> SplitOut {
+    return split_light(mesh_space(m), m.clip.xy, m.depth);
+}
+");
+                if self.lens_triangles > 0 {
+                    prepare.push_str("
+@vertex
+fn vs_lens(@builtin(vertex_index) vi: u32) -> MeshSpaceOut {
+    let v = lens_vertex(vi);
+    let short = min(V.resolution.x, V.resolution.y);
+    let clip = vec4<f32>(v.pos.xy * short / V.resolution, SPACE_NEAR, v.pos.w);
+    return MeshSpaceOut(clip, v.colour, v.data, v.pos.w);
+}
+
+@fragment
+fn fs_lens(m: MeshSpaceOut) -> @location(0) vec4<f32> {
+    let l = lens(MeshFragment(m.colour, m.data, m.clip.xy));
+    let weight = clamp(V.space.y, 0.0, 1.0);
+    if (!(weight > 0.0 && all(abs(l) < vec3<f32>(65504.0)) && any(l != vec3<f32>(0.0)))) {
+        discard;
+    }
+    return vec4<f32>(l.xy * weight, m.depth, clamp(l.z, 0.0, 1.0) * weight);
+}
+");
+                }
                 // The cover pass (ADR-0005): the same triangles with
                 // covering() true; what is solid (alpha from a half) writes
                 // depth, the rest is left out.
                 if self.covers {
                     prepare.push_str(&format!(
-                        "\n@vertex\nfn vs_mesh_cover(@builtin(vertex_index) vi: u32) -> MeshSpaceOut {{\n    covering_now = true;\n    let m = mesh_out(vi);\n    return MeshSpaceOut(m.clip, m.colour, m.data, m.clip.w);\n}}\n\n@fragment\nfn fs_mesh_cover(m: MeshSpaceOut) -> SpaceOut {{\n    covering_now = true;\n    var f: MeshFragment;\n    f.colour = m.colour;\n    f.data = m.data;\n    f.pixel = m.clip.xy;\n    let c = {paint};\n    if (!(c.a >= 0.5)) {{\n        discard;\n    }}\n    var o: SpaceOut;\n    o.colour = select(vec4<f32>(0.0, 0.0, 0.0, 1.0), vec4<f32>(max(c.rgb, vec3<f32>(0.0)), 1.0) * V.space.y, all(c == c));\n    o.light = space_light(o.colour.rgb, m.depth);\n    return o;\n}}\n"
+                        "\n@vertex\nfn vs_mesh_cover(@builtin(vertex_index) vi: u32) -> MeshSpaceOut {{\n    covering_now = true;\n    let m = mesh_out(vi);\n    return MeshSpaceOut(m.clip, m.colour, m.data, m.clip.w);\n}}\n\nfn mesh_cover(m: MeshSpaceOut) -> SpaceOut {{\n    covering_now = true;\n    var f: MeshFragment;\n    f.colour = m.colour;\n    f.data = m.data;\n    f.pixel = m.clip.xy;\n    let c = {paint};\n    if (!(c.a >= 0.5)) {{\n        discard;\n    }}\n    var o: SpaceOut;\n    o.colour = select(vec4<f32>(0.0, 0.0, 0.0, 1.0), vec4<f32>(max(c.rgb, vec3<f32>(0.0)), 1.0) * V.space.y, all(c == c));\n    o.light = space_light(o.colour.rgb, m.depth);\n    return o;\n}}\n"
                     ));
+                    prepare.push_str("
+@fragment
+fn fs_mesh_cover(m: MeshSpaceOut) -> SpaceOut {
+    return mesh_cover(m);
+}
+
+@fragment
+fn fs_mesh_cover_split(m: MeshSpaceOut) -> SplitOut {
+    return split_light(mesh_cover(m), m.clip.xy, m.depth);
+}
+");
                 }
             }
         }
@@ -728,15 +796,16 @@ impl ShaderDef {
         let (prepare, line, mesh, trail) = (self.items > 0, self.line > 0, self.triangles > 0, self.trail);
         let samples = if mesh && self.antialias { MESH_SAMPLES } else { 1 };
         let (space, camera, covers) = (self.space, self.camera, self.covers);
+        let lens = self.lens_triangles > 0;
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (&src, prepare, line, mesh, trail, samples, space, camera, covers).hash(&mut h);
         let line_src = line.then(|| {
-            let text = shaders.source("visual_lines.wgsl");
+            let text = format!("{}\n{}", shaders.source("visual_lines.wgsl"), shaders.raw("visual_split.wgsl"));
             let mut h = std::collections::hash_map::DefaultHasher::new();
             text.hash(&mut h);
             (h.finish(), text)
         });
-        Job { key: h.finish(), id: self.id.clone(), src, prepare, line, mesh, trail, samples, space, camera, covers, line_src }
+        Job { key: h.finish(), id: self.id.clone(), src, prepare, line, mesh, trail, samples, space, camera, covers, lens, line_src }
     }
 }
 
@@ -1065,6 +1134,7 @@ struct Shared {
     layout: wgpu::BindGroupLayout,
     out_layout: wgpu::BindGroupLayout,
     line_layout: wgpu::BindGroupLayout,
+    lens_layout: wgpu::BindGroupLayout,
     /// The shared space's camera, which every visual reads (binding 10).
     camera: wgpu::Buffer,
     work: Mutex<Work>,
@@ -1078,7 +1148,7 @@ struct Work {
     done: HashMap<u64, Result<Arc<Built>, String>>,
     /// The engine's line pipeline by the hash of `visual_lines.wgsl`, for a
     /// layer of its own or a shared space.
-    lines: HashMap<(u64, bool), Option<wgpu::RenderPipeline>>,
+    lines: HashMap<(u64, bool, bool), Option<wgpu::RenderPipeline>>,
 }
 
 struct Job {
@@ -1096,6 +1166,7 @@ struct Job {
     camera: bool,
     /// And the cover pass's pipeline ("covers").
     covers: bool,
+    lens: bool,
     line_src: Option<(u64, String)>,
 }
 
@@ -1116,12 +1187,24 @@ struct Built {
 /// space's multisampled target, the picture added (the layers share it), and
 /// a leading visual's camera pass.
 struct SpaceBuilt {
+    normal: SpaceDraw,
+    split: SpaceDraw,
+    lens: Option<wgpu::RenderPipeline>,
+    camera: Option<wgpu::ComputePipeline>,
+}
+
+impl SpaceBuilt {
+    fn draw(&self, split: bool) -> &SpaceDraw {
+        if split { &self.split } else { &self.normal }
+    }
+}
+
+struct SpaceDraw {
     picture: wgpu::RenderPipeline,
     mesh: Option<wgpu::RenderPipeline>,
     /// The cover pass ("covers"): writes depth.
     cover: Option<wgpu::RenderPipeline>,
     line_draw: Option<wgpu::RenderPipeline>,
-    camera: Option<wgpu::ComputePipeline>,
 }
 
 /// Bytes of a shared space's camera: (yaw, pitch, dist, focal), (look, 0).
@@ -1162,13 +1245,17 @@ fn shared(device: &wgpu::Device) -> Arc<Shared> {
                     wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::VERTEX, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
                 ],
             });
+            let lens_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("nearest lens"),
+                entries: &[wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: texture, count: None }],
+            });
             // One space at a time, so one camera; it starts where the tank's would.
             let camera = device.create_buffer(&wgpu::BufferDescriptor { label: Some("shared space camera"), size: CAMERA_BYTES, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: true });
             if let Ok(mut v) = camera.slice(..).get_mapped_range_mut() {
                 v.copy_from_slice(bytemuck::cast_slice(&[0.0f32, 0.0, 4.6, 2.3, 0.0, 0.0, 0.0, 0.0]));
             }
             camera.unmap();
-            let sh = Arc::new(Shared { device: device.clone(), layout, out_layout, line_layout, camera, work: Mutex::new(Work::default()), wake: Condvar::new() });
+            let sh = Arc::new(Shared { device: device.clone(), layout, out_layout, line_layout, lens_layout, camera, work: Mutex::new(Work::default()), wake: Condvar::new() });
             let worker = sh.clone();
             if let Err(e) = std::thread::Builder::new().name("visual builder".into()).spawn(move || worker.run()) {
                 tracing::error!("could not start the visual builder: {e}");
@@ -1220,15 +1307,15 @@ impl Shared {
                 w.jobs.pop_front().expect("a job")
             };
             let started = Instant::now();
-            let line_draw = |space: bool| {
+            let line_draw = |space: bool, split: bool| {
                 let (k, src) = job.line_src.as_ref()?;
-                if let Some(p) = self.work.lock().ok().and_then(|w| w.lines.get(&(*k, space)).cloned()) {
+                if let Some(p) = self.work.lock().ok().and_then(|w| w.lines.get(&(*k, space, split)).cloned()) {
                     return p;
                 }
                 let p = scene::guarded(&self.device, || {
                     let m = self.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("visual_lines.wgsl"), source: wgpu::ShaderSource::Wgsl(src.as_str().into()) });
                     if space {
-                        space_pipeline(&self.device, "loaded visual line in a shared space", &self.line_layout, &m, ("vs_main", "fs_space"), scene::ADDITIVE, LIGHT_NONE, false)
+                        space_pipeline(&self.device, "loaded visual line in a shared space", &self.line_layout, &m, ("vs_main", "fs_space"), scene::ADDITIVE, LIGHT_NONE, false, split.then_some(&self.lens_layout))
                     } else {
                         scene::pipeline(&self.device, "loaded visual line", &self.line_layout, &m, HDR_FORMAT, Some(scene::ADDITIVE))
                     }
@@ -1236,13 +1323,17 @@ impl Shared {
                 .map_err(|e| tracing::warn!("visual_lines.wgsl: {e}"))
                 .ok();
                 if let Ok(mut w) = self.work.lock() {
-                    w.lines.insert((*k, space), p.clone());
+                    w.lines.insert((*k, space, split), p.clone());
                 }
                 p
             };
             let built = self.compile(&job).map(|(picture, prepare, line, mesh, space)| {
-                let space = space.map(|s| SpaceBuilt { line_draw: line_draw(true), ..s });
-                Arc::new(Built { picture, prepare, line, mesh, line_draw: line_draw(false), samples: job.samples, space })
+                let space = space.map(|mut s| {
+                    s.normal.line_draw = line_draw(true, false);
+                    s.split.line_draw = line_draw(true, true);
+                    s
+                });
+                Arc::new(Built { picture, prepare, line, mesh, line_draw: line_draw(false, false), samples: job.samples, space })
             });
             match &built {
                 Ok(_) => tracing::debug!("visual {} built in {} ms", job.id, started.elapsed().as_millis()),
@@ -1270,11 +1361,16 @@ impl Shared {
             let picture = if job.trail { scene::pipeline2(device, &job.id, layout, &m, HDR_FORMAT) } else { scene::pipeline_samples(device, &job.id, layout, &m, HDR_FORMAT, None, job.samples) };
             // In a shared space everything is multisampled, the picture adds,
             // and every draw writes the light target too.
-            let space = job.space.then(|| SpaceBuilt {
-                picture: space_pipeline(device, &format!("{} in a shared space", job.id), layout, &m, ("vs_main", "fs_space"), scene::ADDITIVE, LIGHT_NONE, false),
-                mesh: job.mesh.then(|| space_pipeline(device, &format!("{} triangles in a shared space", job.id), layout, &m, ("vs_mesh_space", "fs_mesh_space"), PREMULTIPLIED_OVER, LIGHT_GLOW, false)),
-                cover: (job.mesh && job.covers).then(|| space_pipeline(device, &format!("{} covering in a shared space", job.id), layout, &m, ("vs_mesh_cover", "fs_mesh_cover"), PREMULTIPLIED_OVER, LIGHT_GLOW, true)),
+            let draw = |lens| SpaceDraw {
+                picture: space_pipeline(device, &format!("{} in a shared space", job.id), layout, &m, ("vs_main", "fs_space"), scene::ADDITIVE, LIGHT_NONE, false, lens),
+                mesh: job.mesh.then(|| space_pipeline(device, &format!("{} triangles in a shared space", job.id), layout, &m, ("vs_mesh_space", "fs_mesh_space"), PREMULTIPLIED_OVER, LIGHT_GLOW, false, lens)),
+                cover: (job.mesh && job.covers).then(|| space_pipeline(device, &format!("{} covering in a shared space", job.id), layout, &m, ("vs_mesh_cover", "fs_mesh_cover"), PREMULTIPLIED_OVER, LIGHT_GLOW, true, lens)),
                 line_draw: None,
+            };
+            let space = job.space.then(|| SpaceBuilt {
+                normal: draw(None),
+                split: draw(Some(&self.lens_layout)),
+                lens: job.lens.then(|| lens_pipeline(device, layout, &m)),
                 camera: job.camera.then(|| compute("loaded visual camera", "cs_camera")),
             });
             (picture, prepare, line, mesh, space)
@@ -1562,20 +1658,18 @@ const LIGHT_BLEND: wgpu::BlendState = wgpu::BlendState {
 const LIGHT_GLOW: wgpu::ColorWrites = wgpu::ColorWrites::COLOR;
 const LIGHT_NONE: wgpu::ColorWrites = wgpu::ColorWrites::empty();
 
-/// A pipeline drawing into a shared space: its picture target (blended by
-/// `blend`) and its light target (writing `light` of it), both multisampled.
 /// A shared space's depth (ADR-0005): reversed Z, 4x like its colour. What
 /// covers writes it; everything tests against it.
 pub const SPACE_DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// The depth target of a shared space.
-pub(crate) fn space_depth_target(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+pub(crate) fn space_depth_target(device: &wgpu::Device, width: u32, height: u32, lens: bool) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
             label: Some("space depth"),
             size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
             mip_level_count: 1,
-            sample_count: MESH_SAMPLES,
+            sample_count: if lens { 1 } else { MESH_SAMPLES },
             dimension: wgpu::TextureDimension::D2,
             format: SPACE_DEPTH,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -1584,19 +1678,63 @@ pub(crate) fn space_depth_target(device: &wgpu::Device, width: u32, height: u32)
         .create_view(&wgpu::TextureViewDescriptor::default())
 }
 
+pub(crate) fn lens_group(device: &wgpu::Device, map: &wgpu::TextureView) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("nearest lens"),
+        layout: &shared(device).lens_layout,
+        entries: &[wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(map) }],
+    })
+}
+
+/// The nearest refracting surface, once per pixel. Its own depth buffer
+/// leaves the space's 4x cover test alone.
+fn lens_pipeline(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, module: &wgpu::ShaderModule) -> wgpu::RenderPipeline {
+    let label = Some("nearest lens");
+    let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label, bind_group_layouts: &[Some(layout)], immediate_size: 0 });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label,
+        layout: Some(&pl),
+        vertex: wgpu::VertexState { module, entry_point: Some("vs_lens"), buffers: &[], compilation_options: Default::default() },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_lens"),
+            targets: &[Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState { format: SPACE_DEPTH, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Greater), stencil: Default::default(), bias: Default::default() }),
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 /// A pipeline drawing into a shared space: colour and light targets, 4x,
 /// tested against the space's depth (nearer or as near passes, reversed Z),
 /// and with `covers` writing it.
-pub(crate) fn space_pipeline(device: &wgpu::Device, label: &str, layout: &wgpu::BindGroupLayout, module: &wgpu::ShaderModule, (vs, fs): (&str, &str), blend: wgpu::BlendState, light: wgpu::ColorWrites, covers: bool) -> wgpu::RenderPipeline {
-    let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: &[Some(layout)], immediate_size: 0 });
+#[allow(clippy::too_many_arguments)]
+fn space_pipeline(device: &wgpu::Device, label: &str, layout: &wgpu::BindGroupLayout, module: &wgpu::ShaderModule, (vs, fs): (&str, &str), blend: wgpu::BlendState, light: wgpu::ColorWrites, covers: bool, lens: Option<&wgpu::BindGroupLayout>) -> wgpu::RenderPipeline {
+    let mut layouts = vec![Some(layout)];
+    let colour = Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(blend), write_mask: wgpu::ColorWrites::ALL });
+    let mut targets = vec![colour.clone(), Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(LIGHT_BLEND), write_mask: light })];
+    let split;
+    let entry = if let Some(map) = lens {
+        layouts.push(Some(map));
+        targets.push(colour);
+        split = format!("{fs}_split");
+        &split
+    } else {
+        fs
+    };
+    let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: &layouts, immediate_size: 0 });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(&pl),
         vertex: wgpu::VertexState { module, entry_point: Some(vs), buffers: &[], compilation_options: Default::default() },
         fragment: Some(wgpu::FragmentState {
             module,
-            entry_point: Some(fs),
-            targets: &[Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(blend), write_mask: wgpu::ColorWrites::ALL }), Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(LIGHT_BLEND), write_mask: light })],
+            entry_point: Some(entry),
+            targets: &targets,
             compilation_options: Default::default(),
         }),
         primitive: wgpu::PrimitiveState::default(),
@@ -2007,19 +2145,31 @@ impl Scene for ShaderVisual {
         encoder.copy_buffer_to_buffer(&self.camera_out, 0, &shared(&self.device).camera, 0, CAMERA_BYTES);
     }
 
-    fn space_draw_cover(&self, pass: &mut wgpu::RenderPass<'_>) {
+    fn space_refracts(&self) -> bool {
+        self.live.lens_triangles > 0 && self.space.as_ref().and_then(|b| b.space.as_ref()).is_some_and(|s| s.lens.is_some())
+    }
+
+    fn space_draw_lens(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let Some(p) = self.space.as_ref().and_then(|b| b.space.as_ref()).and_then(|s| s.lens.as_ref()) else { return };
+        pass.set_pipeline(p);
+        pass.set_bind_group(0, &self.groups[self.icur], &[]);
+        pass.draw(0..self.live.lens_triangles * 3, 0..1);
+    }
+
+    fn space_draw_cover(&self, pass: &mut wgpu::RenderPass<'_>, split: bool) {
         let Some(sp) = self.space.as_ref().and_then(|b| b.space.as_ref()) else { return };
-        let Some(cover) = sp.cover.as_ref().filter(|_| self.live.triangles > 0 && self.live.covers) else { return };
+        let Some(cover) = sp.draw(split).cover.as_ref().filter(|_| self.live.triangles > 0 && self.live.covers) else { return };
         pass.set_bind_group(0, &self.groups[self.icur], &[]);
         pass.set_pipeline(cover);
         pass.draw(0..self.live.triangles * 3, 0..1);
     }
 
-    fn space_draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+    fn space_draw(&self, pass: &mut wgpu::RenderPass<'_>, split: bool) {
         let Some(sp) = self.space.as_ref().and_then(|b| b.space.as_ref()) else { return };
         if self.pipeline.is_none() {
             return;
         }
+        let sp = sp.draw(split);
         // No feedback in a space: `prev` reads black.
         pass.set_bind_group(0, &self.groups[self.icur], &[]);
         if self.live.shade {

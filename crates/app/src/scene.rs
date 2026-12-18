@@ -88,11 +88,17 @@ pub trait Scene {
     }
     /// Hand its camera to the space (the leading layer, after its update).
     fn space_camera(&self, _encoder: &mut wgpu::CommandEncoder) {}
+    /// A refracting surface in the space. The nearest one at each pixel
+    /// sets the offset and the depth separating front from back.
+    fn space_refracts(&self) -> bool {
+        false
+    }
+    fn space_draw_lens(&self, _pass: &mut wgpu::RenderPass<'_>) {}
     /// Draw what covers into the space's pass, before anything else draws
     /// (ADR-0005).
-    fn space_draw_cover(&self, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn space_draw_cover(&self, _pass: &mut wgpu::RenderPass<'_>, _split: bool) {}
     /// Draw into the space's pass.
-    fn space_draw(&self, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn space_draw(&self, _pass: &mut wgpu::RenderPass<'_>, _split: bool) {}
     /// Where the director writes what its light goes through on the way
     /// to the screen this frame (layer_seen.wgsl), if it reads that.
     fn seen(&self) -> Option<&wgpu::TextureView> {

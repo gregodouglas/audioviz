@@ -529,6 +529,30 @@ impl Slot {
     }
 }
 
+/// Only while a member bends light. Record the nearest lens independently
+/// of the cover depth. Draw the sharp light behind it into a separate
+/// picture, then add that picture back through the lens before metering.
+struct Refraction {
+    map: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    group: wgpu::BindGroup,
+    behind_ms: wgpu::TextureView,
+    behind: wgpu::TextureView,
+}
+
+impl Refraction {
+    fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+        let map = hdr_texture(device, "nearest lens", width, height);
+        Self {
+            group: crate::shader_visual::lens_group(device, &map),
+            map,
+            depth: crate::shader_visual::space_depth_target(device, width, height, true),
+            behind_ms: crate::shader_visual::msaa_target(device, width, height),
+            behind: hdr_texture(device, "behind", width, height),
+        }
+    }
+}
+
 /// A shared space's targets (ADR-0002): the multisampled picture every
 /// member draws into and what it resolves to; the light target beside it
 /// (rgb the glow, alpha the light depth) and its resolve; the diffusion's
@@ -536,6 +560,7 @@ impl Slot {
 /// space's one meter and compositor uniform. Made when a scene shares its
 /// space, dropped when not.
 struct SpaceTargets {
+    refraction: Option<Refraction>,
     ms: wgpu::TextureView,
     /// Its depth (ADR-0005): what covers writes it, everything tests it.
     depth: wgpu::TextureView,
@@ -556,7 +581,8 @@ impl SpaceTargets {
         let (ew, eh) = ((width / 8).max(1), (height / 8).max(1));
         Self {
             ms: crate::shader_visual::msaa_target(device, width, height),
-            depth: crate::shader_visual::space_depth_target(device, width, height),
+            refraction: None,
+            depth: crate::shader_visual::space_depth_target(device, width, height, false),
             out: hdr_texture(device, "space", width, height),
             light_ms: crate::shader_visual::msaa_target(device, width, height),
             light: hdr_texture(device, "space light", width, height),
@@ -603,6 +629,7 @@ struct Pipes {
     glow_blur: wgpu::RenderPipeline,
     /// A shared space's diffusion added back (visual_light.wgsl).
     light: wgpu::RenderPipeline,
+    refract: wgpu::RenderPipeline,
     mirror_sampler: wgpu::Sampler,
     sampler: wgpu::Sampler,
     layer_layout: wgpu::BindGroupLayout,
@@ -963,6 +990,7 @@ impl Director {
         let seen = build_seen(device, shaders, &blend_layout)?;
         let glow_blur = build_glow_blur(device, shaders, &mod_layout)?;
         let light = build_light(device, shaders, &mod_layout)?;
+        let refract = build_refract(device, shaders, &mod_layout)?;
         let mirror_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("mod mirror"),
             address_mode_u: wgpu::AddressMode::MirrorRepeat,
@@ -979,7 +1007,7 @@ impl Director {
             outgoing: (0..MAX_LAYERS).map(|_| None).collect(),
             last_layers: (0..MAX_LAYERS).map(|i| settings.layer(i)).collect(),
             off_since: vec![None; MAX_LAYERS],
-            pipes: Pipes { mod_layout, mod_pipelines, blit, glow_blur, light, mirror_sampler, sampler, layer_layout, layer_pipelines, mix_layout, mix_pipeline, blend_layout, seen, composite_layout, blank: hdr_texture(device, "blank", 1, 1) },
+            pipes: Pipes { mod_layout, mod_pipelines, blit, glow_blur, light, refract, mirror_sampler, sampler, layer_layout, layer_pipelines, mix_layout, mix_pipeline, blend_layout, seen, composite_layout, blank: hdr_texture(device, "blank", 1, 1) },
             one_buf,
             composite: hdr_texture(device, "composite", width, height),
             composite_b: hdr_texture(device, "composite b", width, height),
@@ -1221,6 +1249,10 @@ impl Director {
             Ok(p) => self.pipes.light = p,
             Err(e) => errors.push(format!("diffusion: {e}")),
         }
+        match build_refract(device, shaders, &self.pipes.mod_layout) {
+            Ok(p) => self.pipes.refract = p,
+            Err(e) => errors.push(format!("refraction: {e}")),
+        }
         if let Err(e) = build_mix(device, shaders, &self.pipes.mix_layout).map(|p| self.pipes.mix_pipeline = p) {
             errors.push(format!("mix: {e}"));
         }
@@ -1450,6 +1482,7 @@ impl Director {
                 }
             }
         }
+        let refracts = members.iter().any(|&(out, i, _)| self.visual(out, i).space_refracts());
         let glows = members.iter().any(|&(out, i, _)| self.visual(out, i).space_glows());
         let bright = members.iter().any(|&(out, i, _)| self.visual(out, i).level_bright());
         // Stacked, each layer is levelled to the target and they add; the
@@ -1460,29 +1493,62 @@ impl Director {
         let gain = if fr.level { weight } else { 1.0 };
         queue.write_buffer(&sp.buf, 0, bytemuck::bytes_of(&spec.params(gain, gain, 1.0, fr.dt, fr.level as u32 | if first { 2 } else { 0 } | if bright { 4 | 8 } else { 0 })));
         let top = members.last().map_or(0, |m| m.1) as u8;
+        let visual = |out: bool, i: usize| -> &dyn Scene { if out { self.outgoing[i].as_ref().expect("outgoing entry").scene.as_ref() } else { self.layers[i].as_ref() } };
+        if refracts {
+            let r = sp.refraction.get_or_insert_with(|| Refraction::new(device, self.width, self.height));
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("nearest lens"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &r.map, depth_slice: None, resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &r.depth, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }), stencil_ops: None }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            for &(out, i, _) in members {
+                visual(out, i).space_draw_lens(&mut pass);
+            }
+        } else {
+            sp.refraction = None;
+        }
         {
-            // The light target starts with no glow, everything at the far plane.
             let far = wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: LIGHT_FAR };
+            let attachment = |view, resolve, clear| Some(wgpu::RenderPassColorAttachment {
+                view, depth_slice: None, resolve_target: Some(resolve),
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store: wgpu::StoreOp::Discard },
+            });
+            let picture = attachment(&sp.ms, &sp.out, wgpu::Color::BLACK);
+            let light = attachment(&sp.light_ms, &sp.light, far);
+            let targets = if let Some(r) = &sp.refraction {
+                vec![attachment(&r.behind_ms, &r.behind, wgpu::Color::TRANSPARENT), light, picture]
+            } else {
+                vec![picture, light]
+            };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shared space"),
-                color_attachments: &[
-                    Some(wgpu::RenderPassColorAttachment { view: &sp.ms, depth_slice: None, resolve_target: Some(&sp.out), ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Discard } }),
-                    Some(wgpu::RenderPassColorAttachment { view: &sp.light_ms, depth_slice: None, resolve_target: Some(&sp.light), ops: wgpu::Operations { load: wgpu::LoadOp::Clear(far), store: wgpu::StoreOp::Discard } }),
-                ],
+                color_attachments: &targets,
                 // Reversed Z: cleared to the far plane.
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &sp.depth, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }), stencil_ops: None }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            if let Some(r) = &sp.refraction {
+                pass.set_bind_group(1, &r.group, &[]);
+            }
             // What covers first, writing depth; then everything, tested against it.
-            let visual = |out: bool, i: usize| -> &dyn Scene { if out { self.outgoing[i].as_ref().expect("outgoing entry").scene.as_ref() } else { self.layers[i].as_ref() } };
             for &(out, i, _) in members {
-                visual(out, i).space_draw_cover(&mut pass);
+                visual(out, i).space_draw_cover(&mut pass, refracts);
             }
             for &(out, i, _) in members {
-                visual(out, i).space_draw(&mut pass);
+                visual(out, i).space_draw(&mut pass, refracts);
             }
+        }
+        if let Some(r) = &sp.refraction {
+            let g = scene::tex_group(device, &self.pipes.mod_layout, &[&r.behind, &r.map], &self.pipes.sampler, &sp.light_bufs[0]);
+            fullscreen_pass(encoder, "refraction", &sp.out, wgpu::LoadOp::Load, &self.pipes.refract, &g);
         }
         // The meter sees the light as drawn, the glow still sharp: spreading
         // light over more of the picture lowers the mean of its lit part,
@@ -1903,6 +1969,13 @@ fn build_glow_blur(device: &wgpu::Device, shaders: &ShaderSet, layout: &wgpu::Bi
     scene::guarded(device, || {
         let m = scene::shader(device, shaders, "glow_blur.wgsl");
         scene::pipeline(device, "glow blur", layout, &m, HDR_FORMAT, None)
+    })
+}
+
+fn build_refract(device: &wgpu::Device, shaders: &ShaderSet, layout: &wgpu::BindGroupLayout) -> Result<wgpu::RenderPipeline, String> {
+    scene::guarded(device, || {
+        let m = scene::shader(device, shaders, "visual_refract.wgsl");
+        scene::pipeline(device, "refraction", layout, &m, HDR_FORMAT, Some(scene::ADDITIVE))
     })
 }
 

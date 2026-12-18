@@ -306,6 +306,8 @@ Not done / to verify by hand: the new stack rows (drag by the hue bar, chips, in
 
 The lab at 1600×1000 measured 1.00 ms for one moon and 1.77 ms for Jellyfish. In the app at 2560×1440 the two Jellyfish medians went from 3.50 and 3.63 ms to 3.88 and 3.85 ms. Giants includes five moons. Its two runs measured 5.21 and 5.43 ms. One other run ended on a different pass list and was left out. Deep sea matched the handoff pixel for pixel. At 120 BPM over 12 seconds the largest steps were 3.0× the median on Still, 2.8× on Groove and 3.1× on Wild. The moon also rendered on D3D12 and in both palette modes. Awaiting Greg's judgement on real music.
 
+**2026-12-18, 0.4.85. Moon jelly refraction checkpoint.** Both skins bend and filter light from behind the bell in a shared space, including the moon's own anatomy. The nearest surface wins. Light in front stays sharp. The moon has a Refraction slider. Fixed the shader parameter lookup that made controls 25 through 32 read control 24. At zero the three close-up squeeze views matched 0.4.84. An initial 2560×1440 Jellyfish run cost 4.73 ms against 3.88 and 3.85 ms before. Review the motion and cost again before extending it to any other species.
+
 ## Why
 
 Greg's verdict on the 0.1.0 build: the scenes look considered, the shell around them does not. The stock Windows title bar, the egui debug window, and the 2005-era Inno wizard all read as "developer tool". The product should feel like one object: the window, the panel, the installer and the mark share one design language.

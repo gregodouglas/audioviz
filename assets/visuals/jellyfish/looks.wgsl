@@ -165,3 +165,34 @@ const ORGANS_DIFFUSE: f32 = 0.5;
 const POINTS_DIFFUSE: f32 = 0.6;
 const PATTERN_DIFFUSES: f32 = 0.3;
 const COMBS_DIFFUSE: f32 = 0.25;
+
+// The line of sight through a curved wall. Fit concentric arcs to the
+// two skins locally. A grazing ray misses the inner skin entirely. Each
+// outer hit contributes half of the chord, less the clear space inside.
+// Smooth the transition over the variation in thickness across the ray.
+fn jelly_path(face: f32, curvature: f32, h: f32) -> f32 {
+    // Limit the local fit on flat or flaring parts of the skirt.
+    let r = 1.0 / clamp(abs(curvature), 0.45, 6.0);
+    let half = r * face;
+    let gap = max(2.0 * r - h, 0.0) * h;
+    let d = half * half - gap;
+    let inner = sqrt(max(0.5 * (d + sqrt(d * d + 0.08 * gap * gap)), 0.0));
+    return max(half - inner, 0.0);
+}
+
+// Trace the transmitted ray inside the wall and project its exit back
+// into the camera. Return the displacement in pixels (y down) and the
+// fraction of the light lost through the jelly. The contrast of the two
+// refractive indices is exaggerated for visibility at tank distance.
+fn bell_lens(cam: Camera, ray: vec3<f32>, normal: vec3<f32>, depth: f32, size: f32, face: f32, path: f32, s: f32, amount: f32) -> vec3<f32> {
+    let eta = 1.0 / (1.0 + 0.087 * amount);
+    let transmitted = camera_dir(cam, refract(ray, normal, eta));
+    let view = camera_dir(cam, ray);
+    let travel = path * size;
+    let delta = transmitted.xy - view.xy * (transmitted.z / max(view.z, 0.05));
+    let scale = 0.5 * min(V.resolution.x, V.resolution.y) * cam.focal / max(depth + travel * transmitted.z, 0.05);
+    let fade = smoothstep(0.02, 0.24, face) * smoothstep(1.0, 0.94, s);
+    let shift = delta * (scale * travel * fade) * vec2<f32>(1.0, -1.0);
+    let loss = fade * (1.0 - exp(-path * 1.06 * amount));
+    return vec3<f32>(shift, loss);
+}

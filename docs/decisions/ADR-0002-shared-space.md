@@ -1,6 +1,6 @@
 # ADR-0002 — A shared space: layers in one scene, with depth, refraction and diffusion
 
-- **Status:** Accepted 2026-10-19 (Greg answered the four questions; see the end). Building in increments.
+- **Status:** Accepted 2026-10-19 (Greg answered the four questions; see the end). Diffusion and shared-space refraction are in place. Flat backdrops and depth of field remain open.
 - **Context:** Greg, 2026-10-19: the basic problem with layers is that they are additive; expand the engine so layers can interact when that is turned on. Ribbons should move through, in and around the jellies' space instead of being a picture in front or behind. Later there will be collidable objects across layers (not now: no physics), but now the basics, so shaders work on the whole scene: layering, and the diffusion and refraction of light from the other things in it. For the jellies he picked **diffusion** (their own light blurred through the body) and **refraction** (what is behind bends through the bell), then **depth** (thickness and depth of field), then shaded tentacle lines. Real jellies are nearly index-matched, so refraction stays subtle. The moon jelly benefits first.
 - **Reads:** `docs/model.md` (the words), `docs/visuals.md` (the format), `crates/app/src/director.rs`, `crates/app/src/shader_visual.rs`, `crates/app/shaders/library/`, `assets/visuals/jellyfish/`.
 
@@ -234,6 +234,12 @@ Built as designed, except where noted:
 - **Not done:** the build. The space's triangles were the stacked pipeline before; now they are a pipeline of their own, a second compile of `paint`, and the Jellyfish takes 10.0 s to build instead of 5.6 (FXC). A shared jelly scene shows nothing until both are built. On the roadmap: build the shared and stacked variants as separate jobs, the one in use first.
 
 Later, when asked for: surface depth and `"covers"`, weighted blended OIT, a Space effects chain, a depth slider for backdrops, collisions.
+
+### Increment 3, moon jelly refraction (0.4.85, 2026-12-18)
+
+The original split would have left arms and organs straight through the bell. Instead the nearest lens writes its offset, view depth and absorption to a single-sample RGBA16F map with its own depth buffer. Each member splits its sharp light at that depth while drawing. This keeps even a fine strand in front sharp while the light behind it bends. The extra 4x HDR picture resolves and is sampled through the map before metering. Glow stays together. Spaces without lenses skip these extra targets and passes.
+
+The moon uses both skins, a local arc fit and Snell's law with exaggerated index contrast. The effect is screen-space. Only one lens wins per pixel and one depth represents a layer's snow. Flat backdrop layers are still open.
 
 ## Risks
 

@@ -27,20 +27,6 @@ fn mottle(p: vec2<f32>, octaves: u32) -> f32 {
     return (n + 0.5 * tissue_noise(turn * q)) / 3.5;
 }
 
-// The line of sight through a curved wall. Fit concentric arcs to the
-// two skins locally. A grazing ray misses the inner skin entirely. Each
-// outer hit contributes half of the chord, less the clear space inside.
-// Smooth the transition over the variation in thickness across the ray.
-fn jelly_path(L: Look, h: f32) -> f32 {
-    // Limit the local fit on flat or flaring parts of the skirt.
-    let r = 1.0 / clamp(abs(L.curvature), 0.45, 6.0);
-    let half = r * L.face;
-    let gap = max(2.0 * r - h, 0.0) * h;
-    let d = half * half - gap;
-    let inner = sqrt(max(0.5 * (d + sqrt(d * d + 0.08 * gap * gap)), 0.0));
-    return max(half - inner, 0.0);
-}
-
 fn bell_shade(J: Jelly, k: u32, L: Look) -> vec4<f32> {
     let P = params();
     let hue = hue_of(J);
@@ -56,7 +42,7 @@ fn bell_shade(J: Jelly, k: u32, L: Look) -> vec4<f32> {
     let thickness = bell_thickness(bell_of(MOON), s);
     var c = vec3<f32>(0.0);
     if (!L.inner) {
-        let path = jelly_path(L, thickness * (0.66 + 0.67 * tissue));
+        let path = jelly_path(L.face, L.curvature, thickness * (0.66 + 0.67 * tissue));
         let scatter_ = 1.0 - exp(-path * 2.5);
         let blue = mix(body, ice, 0.18 * L.top * scatter_);
         let lit = (0.21 + 1.46 * tissue) * light * (0.49 + 0.93 * front);
@@ -190,4 +176,60 @@ fn moon_light(J: Jelly, L: Look) -> vec3<f32> {
     let zone = smoothstep(0.4, 0.5, s) * smoothstep(0.92, 0.85, s);
     c += shown(L_STROKE, body * bands * zone * (0.024 + 0.045 * max(L.squeeze, 0.0)));
     return c;
+}
+
+// 12 pairs of skins, each 24 x 128 quads. Draw the exact same triangles as
+// the colour pass so the refraction stays attached even on a hard stroke.
+fn lens_vertex(vi: u32) -> MeshVertex {
+    let j = vi / BELL_CORNERS;
+    let J = jelly_at(j);
+    if (j >= jelly_count() || J.age < 1.5 || params().refraction <= 0.0 || !layer_on(L_GLASS)) {
+        var v: MeshVertex;
+        v.pos.w = 1.0;
+        return v;
+    }
+    var da = array<u32, 6>(0u, 1u, 1u, 0u, 1u, 0u);
+    var db = array<u32, 6>(0u, 0u, 1u, 0u, 1u, 1u);
+    return bell_vertex(j, J, the_camera(), vi % BELL_CORNERS, da[vi % 6u], db[vi % 6u]);
+}
+
+fn lens(f: MeshFragment) -> vec3<f32> {
+    let j = u32(f.data.w) % 16u;
+    let inner = f.data.w > PART_INNER;
+    let J = jelly_at(j);
+    let plan = f.colour.zw;
+    let s = length(plan);
+    let fp = length(fwidth(plan));
+    let cam = the_camera();
+    let ray = pixel_ray(cam, f.pixel);
+    let F = skin_frame(J, j, s, fract(atan2(plan.y, plan.x + 1e-7) / TAU));
+    let b = bell_of(MOON);
+    let thickness = bell_thickness(b, s);
+    // The two surfaces share the profile, but the inner wall rises
+    // towards the margin as it thins. Differentiate the offset profile
+    // to get the normal of the underside, pointing into the water.
+    let slope = -2.4 * s * (b.thick - b.rim) * pow(max(1.0 - s * s, 0.0), 0.2);
+    let inside = -normalize(F.n * max(1.0 - thickness * F.curvature.x, 0.2) + F.out * slope);
+    let n = select(F.n, inside, inner);
+    let face = -dot(ray, n);
+    if (face <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let relief = wet_normal(F, plan, s, fp, J.hue) - F.n;
+    let normal = normalize(n + select(0.70, -0.55, inner) * relief);
+    let radial = dot(ray, F.out);
+    let around = dot(ray, F.round);
+    let curvature = mix(F.curvature.y, F.curvature.x, radial * radial / max(radial * radial + around * around, 1e-5));
+    let tissue = mix(0.5, mottle(plan * 8.0 + J.size * 23.0, 2), keep_detail(fp * 13.0));
+    let h = thickness * (0.66 + 0.67 * tissue);
+    var path = jelly_path(face, curvature, h);
+    if (inner) {
+        // From underneath, the ray runs out from the inner arc.
+        let r = 1.0 / clamp(abs(curvature), 0.45, 6.0);
+        let a = max(r - h, 0.0) * face;
+        path = sqrt(a * a + max(2.0 * r - h, 0.0) * h) - a;
+    }
+    let P = params();
+    let amount = P.refraction * min(P.body, 1.0) * min(P.glow, 1.0);
+    return bell_lens(cam, ray, normal, f.colour.x, radius(J), face, path, s, amount);
 }

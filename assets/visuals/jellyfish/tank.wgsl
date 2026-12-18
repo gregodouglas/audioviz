@@ -118,9 +118,15 @@ fn shade(uv: vec2<f32>) -> vec3<f32> {
     }
     if (P.plankton > 0.001) {
         var s = vec3<f32>(0.0);
+        var nearest = LIGHT_FAR;
         for (var l = 0u; l < 4u; l++) {
-            s += snow_layer(p, l, natural);
+            let flake = snow_layer(p, l, natural);
+            if (dot(flake, vec3<f32>(1.0)) > 0.0002) {
+                nearest = min(nearest, snow_depth(l));
+            }
+            s += flake;
         }
+        write_depth(nearest);
         c += s * P.plankton;
     }
     return shown(L_TANK, c);

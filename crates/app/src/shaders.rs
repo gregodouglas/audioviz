@@ -47,6 +47,8 @@ shader_table!(
     "mirror.wgsl",
     "glow_blur.wgsl",
     "visual_light.wgsl",
+    "visual_split.wgsl",
+    "visual_refract.wgsl",
     "glow.wgsl",
     "vignette.wgsl",
     "colorify.wgsl",

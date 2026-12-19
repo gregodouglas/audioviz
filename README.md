@@ -11,12 +11,12 @@ A music visualizer for whatever Windows is playing, Spotify first. Native Rust, 
 | ![Black hole](docs/img/shot-black-hole.jpg) | ![Crystal](docs/img/shot-crystal.jpg) | ![Kaleidoscope](docs/img/shot-kaleidoscope.jpg) | ![Settings panel](docs/img/shot-panel.jpg) |
 
 > [!NOTE]
-> audioviz is written by Claude Code (Anthropic's coding agent) under Greg Douglas's direction. [`AI_DISCLOSURE.md`](AI_DISCLOSURE.md) says exactly how.
+> audioviz is written by AI coding agents (Anthropic's Claude Code and OpenAI's Codex) under Greg Douglas's direction. [`AI_DISCLOSURE.md`](AI_DISCLOSURE.md) says exactly how.
 
 ## What it does
 
 - **30 visuals.** Among them: a phosphor XY oscilloscope of the real stereo signal; flow-field ribbons (free, falling or in whirlpools); a ray-traced black hole; deep-sea jellyfish in a 3D tank; the Sigil, a neon glyph rebuilt for every track; glass crystals; and Bug eyed, eyes that follow the music, as cartoons or hyper-real. Classic analysers too: spectrum bars, a spectrogram, waves and a tunnel. The full list is in [`docs/visuals.md`](docs/visuals.md).
-- **43 factory scenes.** A scene stacks up to three *layers*. Each layer is one visual with its own controls, opacity, audio band (the full mix, or just the bass, the air and so on) and blend mode.
+- **43 factory scenes.** A scene mixes up to eight *layers*. Each layer is one visual with its own controls, opacity, brightness and audio band (the full mix, or just the bass, the air and so on). The mixer gives each layer one of 14 blend modes, a key and an optional matte, and its opacity and brightness can follow the music.
 - **17 effects**, chained per layer and moved by the music:
   - Shape: kaleidoscope, mirror, fractal, polar, warp, ripple, mask.
   - Colour: palette, colorify, halftone, edge, chroma split.
@@ -47,7 +47,7 @@ The window is frameless. Move the mouse and a thin bar appears at the top (scene
 Press **Tab** for the settings panel. Its sections are:
 
 - **Scenes**: pick, save, and the auto director.
-- **Layers**: the stack of three, then the edited layer's Visual, Colour and Effects.
+- **Layers**: the mixer (up to eight layers), then the edited layer's Visual, Colour, Effects and Mix.
 - **Picture**: exposure, bloom, grain, tint.
 - **Sync**: delay, calibration, source.
 - **Display**: monitor, frame cap, reduce flashing.
@@ -59,7 +59,7 @@ Controls dim at their default and reset on a double-click.
 |---|---|
 | Tab | Settings panel |
 | H | Hide everything (H or Tab shows it again) |
-| 1 / 2 / 3 | Layer to edit |
+| 1 to 8 | Layer to edit |
 | Space | Next scene |
 | A | Auto scene director |
 | N | Show what is playing |

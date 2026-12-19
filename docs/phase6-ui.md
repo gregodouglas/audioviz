@@ -308,6 +308,8 @@ The lab at 1600×1000 measured 1.00 ms for one moon and 1.77 ms for Jellyfish. I
 
 **2026-12-18, 0.4.85. Moon jelly refraction checkpoint.** Both skins bend and filter light from behind the bell in a shared space, including the moon's own anatomy. The nearest surface wins. Light in front stays sharp. The moon has a Refraction slider. Fixed the shader parameter lookup that made controls 25 through 32 read control 24. At zero the three close-up squeeze views matched 0.4.84. An initial 2560×1440 Jellyfish run cost 4.73 ms against 3.88 and 3.85 ms before. Review the motion and cost again before extending it to any other species.
 
+**2026-12-18, 0.4.86. Review of 0.4.84 and 0.4.85, and a docs refresh.** The branch builds and its tests pass. Every factory scene was rendered through `--mix` on `main` and on the branch: 41 of 43 are pixel-identical, and the two that differ are Jellyfish and Giants, the two with moons. The moon's 12 seconds at 120 BPM had no frame over 4x the median change (worst 3.0x). At 2560x1440 Jellyfish measured 4.51 and 4.61 ms, Giants 5.64 and 5.61 ms and Deep sea 3.58 ms. In the Jellyfish scene, Refraction at 0 and at 1 look the same at tank distance. What that leaves is in `docs/ROADMAP.md`. The README now says eight layers, the mixer and the Mix tab, and names both agents; the roadmap has a jellyfish section.
+
 ## Why
 
 Greg's verdict on the 0.1.0 build: the scenes look considered, the shell around them does not. The stock Windows title bar, the egui debug window, and the 2005-era Inno wizard all read as "developer tool". The product should feel like one object: the window, the panel, the installer and the mark share one design language.

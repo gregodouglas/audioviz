@@ -2,6 +2,7 @@
 disclosure-default: ai-generated
 models-used:
   - claude-fable-5-1
+  - claude-fable-5-2
   - claude-opus-5-5
   - gpt-6
 providers:
@@ -20,7 +21,7 @@ Anthropic's Claude Code and OpenAI's Codex generate the code and docs for audiov
 
 ## Who does what
 
-**The agents write the code and docs.** Claude Code (Claude Fable 5.1 and Claude Opus 5.5) generated the original implementation, tests, scripts and documentation. Codex (GPT-6) joined with the moon jelly shaders and documentation in 0.4.84. The co-author trailers in `git log` identify the models.
+**The agents write the code and docs.** Claude Code (Claude Fable 5.1 and 5.2, and Claude Opus 5.5) generated the original implementation, tests, scripts and documentation. Codex (GPT-6) joined with the moon jelly shaders and documentation in 0.4.84. The co-author trailers in `git log` identify the models.
 
 **Greg Douglas directs it.** He decides what gets built, how it should look and move, and which work it takes inspiration from. He judges the results on screen against real music, runs the tests that need a person (mouse, installer, TV casting), makes the design calls recorded in [`docs/decisions/`](docs/decisions/), and decides what ships.
 

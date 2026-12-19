@@ -37,12 +37,14 @@ scenes/Eclipse.json 5d27bd8aff9e5f85
 scenes/Eclipse.json b88e1fe1ea1400b6
 scenes/Eyes in the dark.json 303874120a4b2ef8
 scenes/Giants.json 7af8d9a15f4e77d1
+scenes/Giants.json bad33887ffb5a449
 scenes/Giants.json dccbd49a91cec7a0
 scenes/Hallway.json 839b1695bfeec61b
 scenes/Harmonograph.json fefa1b43690af818
 scenes/Inside the fall.json 16e50890956c8a5e
 scenes/Jellyfish.json 2b12d0c4bed87def
 scenes/Jellyfish.json 699e2ac77c171828
+scenes/Jellyfish.json a6147111bdb91b1c
 scenes/Jellyfish.json db3d0632fa91a0c5
 scenes/Kaleidoscope.json 579a60634c495148
 scenes/Kaleidoscope.json 5d870f2232b99e9b
@@ -247,6 +249,7 @@ visuals/jellyfish/moon/bell.wgsl 2c8097bd29deca2a
 visuals/jellyfish/moon/bell.wgsl 6f61fcf6342e259a
 visuals/jellyfish/moon/fringe.wgsl a77f0bfb0eefdd98
 visuals/jellyfish/moon/organs.wgsl 45acd2e66923098e
+visuals/jellyfish/moon/variant.json 2631e164e7049d26
 visuals/jellyfish/moon/variant.json 66261d0d829ce9b3
 visuals/jellyfish/moon/variant.json 73e8ac09fc9fd412
 visuals/jellyfish/species.wgsl 21c6e705bf7bde7b

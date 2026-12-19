@@ -2,13 +2,13 @@
 
 What is still open, in rough order, with the reasoning. The history of what was built, and when, is in the phase logs (`docs/phase6-ui.md` onward) and `git log`. Items with a GitHub issue say so; mirroring lags, and this file wins.
 
-Rewritten 2026-10-23 at 0.4.76 and brought up to date 2026-12-18 at 0.4.86. Done items were dropped from this file; the phase logs keep them.
+Rewritten 2026-10-23 at 0.4.76 and brought up to date 2026-12-18 at 0.4.87. Done items were dropped from this file; the phase logs keep them.
 
 ## State
 
 - **Released:** v0.1.0 (2026-10-17) is the only published release. Everything since then is code on `main`, with installers built locally when Greg wants one. A tagged 0.4.x release with notes waits for the pace to settle (Greg's call).
 - **On `main`:** 30 visuals, all loaded from folders (none compiled in); 43 factory scenes; 17 effects; two directors; the audio engine (ADR-0006); the lab (ADR-0003); motion per ADR-0007; layers and mixing (ADR-0008, increments 1 to 4).
-- **On `codex/jellyfish-realism`, not merged:** the moon jelly's own variant (0.4.84) and its refraction in a shared space (0.4.85).
+- **The moon jelly** has its own variant (0.4.84) and refraction in a shared space (0.4.85), merged at 0.4.87.
 
 ## Layers and mixing (ADR-0008)
 
@@ -61,8 +61,8 @@ Steps 0 to 5 each have a first version (0.4.30 to 0.4.52; log in `docs/phase8-au
 ## Jellyfish: the moon jelly (0.4.84, 0.4.85)
 
 - **Greg's look on real music is owed** for the moon's own variant and for its refraction.
-- **Cost.** At 2560x1440 the Jellyfish scene measures 4.51 and 4.61 ms on the GPU (3.50 and 3.63 before 0.4.84, against a budget of about 3.5) and Giants 5.64 and 5.61 ms (budget about 5). Deep sea, with no moon, is 3.58 ms.
-- **Refraction does not show at tank distance.** The Jellyfish scene looks the same with the moon's Refraction at 0 and at 1, yet the extra targets and the split draws run whenever a member has lens triangles, whatever the slider says. Refraction added about 0.7 ms to Jellyfish (3.88 and 3.85 ms at 0.4.84). To decide: skip it when the slider is 0, skip it when no bell is large on screen, or keep it as it is.
+- **Cost.** At 2560x1440 the Jellyfish scene measures 3.94 and 4.00 ms on the GPU (3.50 and 3.63 before 0.4.84, against a budget of about 3.5) and Giants 5.70 and 5.27 ms (budget about 5). Deep sea, with no moon, is 3.58 ms. What is over budget is the moon's denser mesh.
+- **Refraction does not show at tank distance**, so Jellyfish and Giants keep the moon's Refraction at 0 (0.4.87), and at 0 the space skips its passes. With Refraction at 1 Jellyfish costs 4.51 and 4.61 ms. Still open: turning it on by itself when a bell is large on screen, as in Close-up.
 - **Build time.** A visual that can join a space now builds its shared-space pipelines twice, plain and split. This adds to *Build the variants apart* below.
 - **The other species.** Nettle, crystal, atolla and comb are still on the `glass/` variant and have had no pass like the moon's.
 

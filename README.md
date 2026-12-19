@@ -1,6 +1,6 @@
 # audioviz
 
-A music visualizer for whatever Windows is playing, Spotify first. Native Rust, wgpu and WGSL: lines, light and space that move with the music. Not a MilkDrop clone.
+A music visualizer for Windows, Spotify first. It is a native app in Rust, wgpu and WGSL that draws lines, light and space moving with the music. It is not a MilkDrop clone.
 
 | Jellyfish | Waterfall | Whirlpools | Sigil |
 |---|---|---|---|
@@ -15,23 +15,48 @@ A music visualizer for whatever Windows is playing, Spotify first. Native Rust, 
 
 ## What it does
 
-- **30 visuals.** Among them: a phosphor XY oscilloscope of the real stereo signal; flow-field ribbons (free, falling or in whirlpools); a ray-traced black hole; deep-sea jellyfish in a 3D tank; the Sigil, a neon glyph rebuilt for every track; glass crystals; and Bug eyed, eyes that follow the music, as cartoons or hyper-real. Classic analysers too: spectrum bars, a spectrogram, waves and a tunnel. The full list is in [`docs/visuals.md`](docs/visuals.md).
-- **43 factory scenes.** A scene mixes up to eight *layers*. Each layer is one visual with its own controls, opacity, brightness and audio band (the full mix, or just the bass, the air and so on). The mixer gives each layer one of 14 blend modes, a key and an optional matte, and its opacity and brightness can follow the music.
-- **17 effects**, chained per layer and moved by the music:
+audioviz listens to what Windows is playing and draws it. It reads the track from Spotify, or from any other player, and needs no account or login.
+
+**Visuals**
+
+- 30 visuals, each a folder of shader code that the app loads and reloads when it changes.
+- Creatures and places: deep-sea jellyfish in a 3D tank, a ray-traced black hole, glass crystals, and Bug eyed, eyes that follow the music as cartoons or hyper-real.
+- Lines and light: a phosphor XY oscilloscope of the real stereo signal, flow-field ribbons (free, falling or in whirlpools), and the Sigil, a neon glyph rebuilt for every track.
+- Classic analysers: spectrum bars, a spectrogram, waves and a tunnel.
+- The full list is in [`docs/visuals.md`](docs/visuals.md).
+
+**Scenes and the mixer**
+
+- 43 factory scenes. A scene mixes up to eight *layers*, and each layer is one visual with its own controls, opacity, brightness and audio band (the full mix, or just the bass, the air and so on).
+- The mixer gives each layer one of 14 blend modes, a key and an optional matte. Opacity and brightness can follow the music, and two layers can swap on the bar or the drop.
+- Layers can also share one 3D space with one camera and one exposure, as the jellyfish scenes do.
+
+**Effects and colour**
+
+- 17 effects, chained per layer and moved by the music:
   - Shape: kaleidoscope, mirror, fractal, polar, warp, ripple, mask.
   - Colour: palette, colorify, halftone, edge, chroma split.
   - Light and time: glow, luminescence, feedback, scanlines, vignette.
-- **Palettes reach everything:** phosphor, techno, neon, rave, 80s pop, galaxy, fire, ice, sunset, mono, or your own stops.
-- **Real-time analysis**: bands, loudness, onsets, a predictive beat clock and chroma. Two directors change scenes and effects on track changes, drops and quiet passages.
-- **Your own visuals.** A visual is two files in a folder, `visual.json` and `visual.wgsl`, and it reloads when you save either. Guide: [`docs/building-visuals.md`](docs/building-visuals.md).
-- **Private by design:** no telemetry, no accounts, no network unless you press *Check for updates* ([`PRIVACY.md`](PRIVACY.md)).
+- Palettes reach every visual: phosphor, techno, neon, rave, 80s pop, galaxy, fire, ice, sunset, mono, or your own stops.
+
+**The music**
+
+- Real-time analysis: bands, loudness, onsets, chroma, a predictive beat clock with bars, and builds, drops and sections.
+- Most sliders can be linked to one of those signals.
+- Two directors change scenes and effects on track changes, drops and quiet passages.
+- The director view (**D**) shows what the engine hears.
+
+**Yours**
+
+- Write your own visual: two files in a folder, `visual.json` and `visual.wgsl`. Guide: [`docs/building-visuals.md`](docs/building-visuals.md).
+- Private by design: no telemetry, no accounts, and no network unless you press *Check for updates* ([`PRIVACY.md`](PRIVACY.md)).
 
 ## Install
 
 Windows 10 2004+ or Windows 11, with a DirectX 12 or Vulkan GPU.
 
 > [!IMPORTANT]
-> The latest published release is [0.1.0](https://github.com/gregodouglas/audioviz/releases/latest), from before most of what is described here. `main` is at 0.4.x and has no release yet; to run it now, [build from source](#build-from-source).
+> The latest published release is [0.1.0](https://github.com/gregodouglas/audioviz/releases/latest), from before most of what this page describes. `main` is at 0.4.x and has no release yet. To run it now, [build from source](#build-from-source).
 
 - **Installer:** `audioviz-<version>-setup.exe` from the [releases page](https://github.com/gregodouglas/audioviz/releases). It installs per-user (no admin prompt) into `%LOCALAPPDATA%\Programs\audioviz`, adds a Start Menu shortcut and can start when you sign in.
 - **Portable:** unzip `audioviz-<version>-portable-win64.zip` anywhere and run `audioviz.exe`.
@@ -89,7 +114,7 @@ cargo run -p audioviz                    # debug build: console logs, shader hot
 cargo test --workspace
 ```
 
-- **The lab** renders one visual still and off-screen, identically every run, for design work ([ADR-0003](docs/decisions/ADR-0003-lab.md)): `target/release/audioviz-lab.exe <visual> --shots front --name x`. `--help` lists the rest.
+- **The lab** renders one visual still and off-screen, identically every run, for design work ([ADR-0003](docs/decisions/ADR-0003-lab.md)): `target/release/audioviz-lab.exe <visual> --shots front --name x`. `--mix <scene>` renders a whole scene. `--help` lists the rest.
 - **Dev variables:**
   - `AUDIOVIZ_DEFAULTS=1` ignores the settings file.
   - `AUDIOVIZ_SCENE=n` starts on factory scene n.
@@ -104,9 +129,9 @@ cargo test --workspace
 | Path | What |
 |---|---|
 | `crates/audio` | WASAPI per-process and endpoint loopback, microphone |
-| `crates/analysis` | `Analyzer` → `FeatureFrame`: bands, loudness, onsets, beat clock, chroma |
+| `crates/analysis` | `Analyzer` → `FeatureFrame`: bands, loudness, onsets, beat clock, chroma, builds, drops and sections |
 | `crates/metadata` | Windows now-playing (SMTC): title, artist, album art |
-| `crates/app` | The app: renderer, scenes, layers, effects, directors, egui panel; `src/bin/lab.rs` is the lab |
+| `crates/app` | The app: renderer, scenes, the mixer, effects, directors, egui panel; `src/bin/lab.rs` is the lab |
 | `assets/visuals/` | Every visual, as a folder (`visual.json` + `visual.wgsl`) |
 | `assets/scenes/`, `assets/presets/` | Factory scenes and presets, as JSON |
 | `xtask/` | `cargo xtask icon` and `cargo xtask mockup` |

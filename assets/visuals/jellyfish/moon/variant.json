@@ -4,6 +4,7 @@
   "line": 61440,
   "triangles": 364440,
   "lens_triangles": 147456,
+  "lens_by": "refraction",
   "params": [
     { "id": "refraction", "label": "Refraction", "group": "Light", "min": 0.0, "max": 2.0, "default": 1.0, "decimals": 2, "help": "How strongly the curved bell bends and filters the light behind it, including its own organs. In a shared space only." }
   ]

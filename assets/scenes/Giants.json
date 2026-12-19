@@ -157,6 +157,7 @@
       },
       "jellyfish": {
         "species": "moon",
+        "refraction": 0.0,
         "count": 5,
         "size": 0.6,
         "colours": "natural",

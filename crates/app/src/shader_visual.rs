@@ -198,6 +198,10 @@ struct Manifest {
     /// A subset of its triangles that bend light in a shared space.
     #[serde(default)]
     lens_triangles: u32,
+    /// The control that scales the bending: at zero the space skips
+    /// refraction for this visual.
+    #[serde(default)]
+    lens_by: String,
     /// Its variants (read by `load`, which builds each).
     #[serde(default)]
     #[allow(dead_code)]
@@ -294,6 +298,7 @@ pub struct ShaderDef {
     /// Its triangles cover what is behind them in a shared space ("covers").
     pub covers: bool,
     pub lens_triangles: u32,
+    pub lens_by: String,
 }
 
 /// Libraries a visual may put in front of its code with "uses": (name,
@@ -391,7 +396,7 @@ fn load(json: &str, read: impl Fn(&str) -> Option<String>, dir: Option<PathBuf>)
         let mut merged = base.clone();
         let Some(m) = merged.as_object_mut() else { return Err("visual.json: not an object".into()) };
         m.remove("variants");
-        for key in ["items", "line", "line_count", "triangles", "layers", "covers", "lens_triangles"] {
+        for key in ["items", "line", "line_count", "triangles", "layers", "covers", "lens_triangles", "lens_by"] {
             if let Some(x) = v.get(key) {
                 m.insert(key.into(), x.clone());
             }
@@ -571,7 +576,10 @@ fn parse(json: &str, wgsl: &str, dir: Option<PathBuf>) -> Result<ShaderDef, Stri
             return Err(format!("visual.json: \"lens_triangles\" and fn {name} in visual.wgsl go together"));
         }
     }
-    Ok(ShaderDef { lens_triangles: m.lens_triangles, variant_by: String::new(), variants: Vec::new(), variant: String::new(), covers: m.covers, id: m.id, name: m.name, short, summary: m.summary, credit: m.credit, hint: m.hint, params: m.params, feedback: m.feedback, items: m.items, line: m.line, line_count: m.line_count, shade: defines(wgsl, "shade"), beam: m.line_style == "beam", triangles: m.triangles, pictures: m.pictures.clone(), paint: defines(wgsl, "paint"), band_waveform: m.band_waveform, trail: m.trail, uses: m.uses, level_bright: m.levelling == "bright", antialias: m.antialias && m.triangles > 0, space: m.space, camera: defines(wgsl, "camera"), glow: calls(wgsl, "write_glow"), layers: m.layers, motion, wgsl: wgsl.to_string(), dir })
+    if !m.lens_by.is_empty() && (m.lens_triangles == 0 || !m.params.iter().any(|p| p.id == m.lens_by)) {
+        return Err("visual.json: \"lens_by\" names one of its controls and needs \"lens_triangles\"".into());
+    }
+    Ok(ShaderDef { lens_triangles: m.lens_triangles, lens_by: m.lens_by, variant_by: String::new(), variants: Vec::new(), variant: String::new(), covers: m.covers, id: m.id, name: m.name, short, summary: m.summary, credit: m.credit, hint: m.hint, params: m.params, feedback: m.feedback, items: m.items, line: m.line, line_count: m.line_count, shade: defines(wgsl, "shade"), beam: m.line_style == "beam", triangles: m.triangles, pictures: m.pictures.clone(), paint: defines(wgsl, "paint"), band_waveform: m.band_waveform, trail: m.trail, uses: m.uses, level_bright: m.levelling == "bright", antialias: m.antialias && m.triangles > 0, space: m.space, camera: defines(wgsl, "camera"), glow: calls(wgsl, "write_glow"), layers: m.layers, motion, wgsl: wgsl.to_string(), dir })
 }
 
 // ------------------------------------------------------------ values
@@ -1551,6 +1559,8 @@ pub struct ShaderVisual {
     /// the panel (standing in for the signal while set).
     link_owner: u64,
     link_runs: BTreeMap<String, crate::links::LinkRun>,
+    /// Its `lens_by` control is at zero: nothing to bend this frame.
+    lens_off: bool,
     link_tests: BTreeMap<String, f32>,
     /// What each link set its parameter to last frame, so the panel shows
     /// the live value on a linked slider.
@@ -1904,6 +1914,7 @@ impl ShaderVisual {
             presses: BTreeMap::new(),
             link_owner: crate::links::new_owner(),
             link_runs: BTreeMap::new(),
+            lens_off: false,
             link_tests: BTreeMap::new(),
             link_values: BTreeMap::new(),
             space: None,
@@ -2146,7 +2157,7 @@ impl Scene for ShaderVisual {
     }
 
     fn space_refracts(&self) -> bool {
-        self.live.lens_triangles > 0 && self.space.as_ref().and_then(|b| b.space.as_ref()).is_some_and(|s| s.lens.is_some())
+        !self.lens_off && self.live.lens_triangles > 0 && self.space.as_ref().and_then(|b| b.space.as_ref()).is_some_and(|s| s.lens.is_some())
     }
 
     fn space_draw_lens(&self, pass: &mut wgpu::RenderPass<'_>) {
@@ -2449,6 +2460,7 @@ impl ShaderVisual {
                 crate::links::record(self.link_owner, &l.param, f.time_s, step);
             }
         }
+        self.lens_off = self.live.params.iter().take(MAX_PARAMS).position(|d| d.id == self.live.lens_by).is_some_and(|i| p[i / 4][i % 4] <= 0.0);
         let mut chroma_slow = [[0.0f32; 4]; 3];
         for (i, c) in f.chroma_slow.iter().enumerate() {
             chroma_slow[i / 4][i % 4] = *c;
